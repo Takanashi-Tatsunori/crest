@@ -230,8 +230,14 @@ def click(x, y):
     pt = W.POINT()
     user32.GetCursorPos(ctypes.byref(pt))
     if (pt.x, pt.y) != (int(x), int(y)):
-        user32.SetCursorPos(int(x), int(y))
-        time.sleep(0.3)
+        # Comes in from the side in small steps, as a hand moves it: the bar turns solid under the pointer only after a look,
+        # and its page hears the pointer arrive (the input button's hover) only from a move after that.
+        user32.SetCursorPos(int(x) - 40, int(y))
+        time.sleep(0.1)
+        for k in range(1, 9):
+            user32.SetCursorPos(int(x) - 40 + 5 * k, int(y))
+            time.sleep(0.03)
+        time.sleep(0.15)
     else:
         time.sleep(0.02)
     user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
@@ -282,7 +288,7 @@ PROBE = """(() => {
                mode: !!(el && el.closest('[data-ime-mode]')), button: el && el.closest('button') ? (el.closest('button').getAttribute('aria-label') || '').slice(0, 40) : null,
                detail: e.detail, x: e.clientX, y: e.clientY, prevented: e.defaultPrevented };
     };
-    for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'pointercancel', 'lostpointercapture']) {
+    for (const t of ['pointerover', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'pointercancel', 'lostpointercapture']) {
       document.addEventListener(t, (e) => window.__probe.push(d(e)), true);
     }
     window.addEventListener('blur', () => window.__probe.push({ t: 'window blur', ms: Math.round(performance.now()) }));
@@ -526,6 +532,7 @@ def main():
                 time.sleep(0.1)
                 seen.append(front_name() if proc_alive(crest) else "CREST GONE")
             say(f"[{lang}] slow click {i + 1}: front before and every 100 ms after: {seen}")
+            check(all("Tauri" not in f and "CREST" not in f for f in seen), f"[{lang}] slow click {i + 1}: the bar never took the foreground")
             if i < 3:
                 say(f"[{lang}] slow click {i + 1}: the page saw {page_events(bar)}")
             check(crest_toggles() == counted + 1, f"[{lang}] slow click {i + 1}: Crest got one switch from the bar's page")

@@ -1612,6 +1612,8 @@ export const taskbar = {
   input: (): Promise<InputLang | null> => (isNative ? invoke<InputLang | null>("taskbar_input") : Promise.resolve(null)),
   /** Switches the input method in front, as a click on Windows' input mode icon; returns at once, the bar hears the new mode after. */
   imeToggle: (): Promise<void> => (isNative ? invoke("taskbar_ime_toggle") : Promise.resolve()),
+  /** The pointer came onto (true) or left (false) the input button: while it is on it, a click there leaves the keyboard with the app in front. */
+  imeHover: (over: boolean): Promise<void> => (isNative ? invoke("taskbar_ime_hover", { over }) : Promise.resolve()),
   /** The input language each time it changes; Rust sends it to the primary bar only. */
   onInput(handler: (lang: InputLang | null) => void): () => void {
     if (!isNative) return () => {};

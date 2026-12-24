@@ -352,6 +352,19 @@ pub fn taskbar_ime_toggle(app: AppHandle) {
     }
 }
 
+/// The pointer came onto (`over`) or left the bar's input button. While it is on it, the bar is a window that a click does not make
+/// the foreground window (tao's focusable flag, WS_EX_NOACTIVATE), as Windows' own icons in the tray: the keyboard stays with the
+/// app in front, whose input method a click switches (`taskbar_ime_toggle`) or whose switcher it opens. It is also what kept
+/// Crest alive: the click that made the bar the foreground window had Windows send it WM_ACTIVATE from another thread, its
+/// default handling loaded the input method into Crest's thread through Windows' text services, and those ran a message loop of
+/// their own in the middle of tao's repaint, which aborted the app (end-to-end test run 16, Crest's record of its messages).
+#[tauri::command]
+pub fn taskbar_ime_hover(window: tauri::WebviewWindow, over: bool) -> Result<(), String> {
+    bar::from_bar(&window)?;
+    super::trace::note(&format!("taskbar_ime_hover {over}"));
+    window.set_focusable(!over).map_err(|e| e.to_string())
+}
+
 /// The switch itself: the open status and conversion mode read, and only what `toggled` names written. Nothing is written
 /// unless both reads answered, so a busy or missing input method is left as it was.
 fn toggle() -> Option<HWND> {

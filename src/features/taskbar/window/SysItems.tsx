@@ -168,6 +168,23 @@ export function SearchBoxFace({ k }: { k: number }) {
  */
 function InputButton({ item, dragged }: { item: Omit<ItemProps, "onClick" | "children">; dragged: (e: { detail: number }) => boolean }) {
   useEffect(() => startInput(), []);
+  // While the pointer is on the button the bar does not take the keyboard from the app in front (input.rs `taskbar_ime_hover`),
+  // as Windows' own icons: a click switches that app's input method, or opens Windows' switcher for it. Given back whenever the
+  // pointer is elsewhere, so the bar's menus and fields take the keyboard as before.
+  useEffect(() => {
+    const away = (e: PointerEvent) => {
+      const button = e.target instanceof Element ? e.target.closest("button") : null;
+      if (!button?.querySelector("[data-ime-button]")) void taskbar.imeHover(false).catch(() => {});
+    };
+    const gone = () => void taskbar.imeHover(false).catch(() => {});
+    document.addEventListener("pointerdown", away, true);
+    document.documentElement.addEventListener("pointerleave", gone);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      document.documentElement.removeEventListener("pointerleave", gone);
+      gone();
+    };
+  }, []);
   const lang = inputLang.use();
   if (!lang || (!lang.indicator && !lang.mode)) return null;
   const named = lang.method ? t("Eingabesprache: {lang}, {method}", { lang: lang.lang, method: lang.method }) : t("Eingabesprache: {lang}", { lang: lang.lang });
@@ -184,6 +201,14 @@ function InputButton({ item, dragged }: { item: Omit<ItemProps, "onClick" | "chi
       {...((lang.method || lang.mode) && { hoverLabel: name })}
       magnify={undefined}
       {...(both && { width: cell * 2 })}
+      onEnter={(e) => {
+        item.onEnter(e);
+        void taskbar.imeHover(true).catch(() => {});
+      }}
+      onLeave={() => {
+        item.onLeave();
+        void taskbar.imeHover(false).catch(() => {});
+      }}
       onClick={(e) => {
         if (dragged(e)) return;
         holdBriefly();
@@ -198,7 +223,7 @@ function InputButton({ item, dragged }: { item: Omit<ItemProps, "onClick" | "chi
         void taskbar.imeToggle().catch(() => {});
       }}
     >
-      <span aria-hidden lang={font.tag || undefined} className="flex items-center text-label" style={{ fontFamily: font.family, fontWeight: 400, fontSize: glyph, lineHeight: 1 }}>
+      <span aria-hidden data-ime-button lang={font.tag || undefined} className="flex items-center text-label" style={{ fontFamily: font.family, fontWeight: 400, fontSize: glyph, lineHeight: 1 }}>
         {/* Windows' order: the mode icon first, then the language indicator (あ Ⓙ, 가 한). */}
         {lang.mode && (
           <span data-ime-mode className="flex items-center justify-center whitespace-nowrap" style={both ? { width: cell, height: item.size } : undefined}>
