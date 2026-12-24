@@ -1,44 +1,48 @@
 name: E2E input indicator
 
 # Runs the built Crest on a Windows desktop and clicks the taskbar's input indicator with the real mouse while Notepad has the
-# Japanese and then the Korean IME (scripts/e2e/ime_indicator.py). Called by My Windows build after the build; can also be run
-# by hand against an earlier build's artifact.
+# Japanese and then the Korean IME (scripts/e2e/ime_indicator.py). Called by My Windows build beside the build; can also be run
+# by hand.
 on:
   workflow_call:
-    inputs:
-      run_id:
-        type: string
-        required: true
   workflow_dispatch:
-    inputs:
-      run_id:
-        description: The My Windows build run whose artifact is tested
-        required: true
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   ime-indicator:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Get the build
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+          key: e2e
+      - run: npm ci
+      # The same code as the build, release profile included; only its WebViews also open DevTools on a local port, so the test
+      # can read the page (the user's build never has this). WebView2 takes the app's own arguments over the environment's.
+      - name: Build Crest for the test
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download "${{ inputs.run_id }}" -R "$env:GITHUB_REPOSITORY" --pattern "crest-windows-x64-*" --dir art
+          $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          foreach ($w in $conf.app.windows) { $w.additionalBrowserArgs = "$($w.additionalBrowserArgs) --remote-debugging-port=9222" }
+          @{ app = @{ windows = $conf.app.windows }; bundle = @{ createUpdaterArtifacts = $false } } | ConvertTo-Json -Depth 10 |
+            Set-Content -Encoding utf8NoBOM "$env:RUNNER_TEMP/e2e.conf.json"
+          npx tauri build --no-bundle --target x86_64-pc-windows-msvc --config "$env:RUNNER_TEMP/e2e.conf.json"
           if ($LASTEXITCODE) { exit 1 }
-          $zip = Get-ChildItem art -Recurse -Filter *Portable-x64.zip | Select-Object -First 1
-          Expand-Archive $zip.FullName -DestinationPath crest
-          $exe = Get-ChildItem crest -Recurse -Filter crest.exe | Select-Object -First 1
-          "CREST_EXE=$($exe.FullName)" | Add-Content $env:GITHUB_ENV
-          Get-ChildItem crest -Recurse | Select-Object -First 20 | Format-Table FullName, Length
+          "CREST_EXE=$PWD\src-tauri\target\x86_64-pc-windows-msvc\release\crest.exe" | Add-Content $env:GITHUB_ENV
       - name: Japanese and Korean input
         shell: pwsh
         run: |
