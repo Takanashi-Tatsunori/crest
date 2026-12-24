@@ -81,7 +81,11 @@ class Page:
 
     def eval(self, expr):
         r = self.call("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True})
-        return r.get("result", {}).get("result", {}).get("value")
+        res = r.get("result", {})
+        if "exceptionDetails" in res or "error" in r:
+            say("eval failed:", json.dumps(r)[:1500])
+            return None
+        return res.get("result", {}).get("value")
 
 
 def page(part, wait=60):
@@ -314,16 +318,18 @@ def main():
       t.zones = z;
       s.taskbar = t;
       localStorage.setItem('notch:settings', JSON.stringify(s));
-      return JSON.stringify({ enabled: t.enabled, right: z.right });
+      return JSON.stringify({ enabled: t.enabled, right: z.right, keys: Object.keys(s).length });
     })()""")
     say("seeded settings:", seeded)
-    for t in targets():
-        try:
-            Page(t).call("Page.reload")
-        except Exception as e:
-            say("reload", t["url"], e)
-    time.sleep(6)
-    say("pages after reload:", [t["url"] for t in targets()])
+    # Crest reads its settings as it starts: let the WebView write them to disk, then start it again.
+    time.sleep(10)
+    crest.kill()
+    crest.wait()
+    time.sleep(3)
+    crest = start_crest()
+    say("crest started again, pid", crest.pid)
+    time.sleep(15)
+    say("pages after restart:", [t["url"] for t in targets()])
 
     notepad = subprocess.Popen(["notepad.exe"])
     hwnd = None

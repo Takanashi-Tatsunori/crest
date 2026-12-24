@@ -30,6 +30,7 @@ jobs:
         with:
           workspaces: src-tauri
           key: e2e
+          cache-on-failure: true
       - run: npm ci
       # The same code as the build, release profile included; only its WebViews also open DevTools on a local port, so the test
       # can read the page (the user's build never has this). WebView2 takes the app's own arguments over the environment's.
