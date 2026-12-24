@@ -259,6 +259,31 @@ def shot(ind, name):
     img = ImageGrab.grab(bbox=box)
     img.save(os.path.join(OUT, f"{name}.png"))
     img.resize((img.width * 4, img.height * 4)).save(os.path.join(OUT, f"{name}-x4.png"))
+    show_png(name)
+
+
+def diagnose():
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/version", timeout=3) as r:
+            say("devtools version:", r.read()[:300])
+    except Exception as e:
+        say("devtools not reachable:", e)
+    try:
+        say("all targets:", json.dumps(json.load(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/list", timeout=3)))[:2000])
+    except Exception as e:
+        say("no target list:", e)
+    out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                          "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'crest|webview' } | ForEach-Object { $_.ProcessId.ToString() + ' ' + $_.CommandLine }"],
+                         capture_output=True, text=True)
+    say("processes:\n" + out.stdout[:6000])
+
+
+def show_png(name):
+    """The picture in the log too, as base64, for whoever cannot download the run's files."""
+    import base64
+    path = os.path.join(OUT, f"{name}.png")
+    if os.path.exists(path):
+        say(f"PNG {name} base64:", base64.b64encode(open(path, "rb").read()).decode())
 
 
 # ---- the run ----
@@ -272,8 +297,9 @@ def start_crest():
 def main():
     crest = start_crest()
     say("crest pid", crest.pid)
-    notch = page("index.html") or page("tauri.localhost") or page("localhost")
+    notch = page("tauri.localhost", wait=90)
     if not check(notch is not None, "Crest's page answers over DevTools"):
+        diagnose()
         return crest
     say("pages:", [t["url"] for t in targets()])
 
@@ -415,6 +441,7 @@ if __name__ == "__main__":
         check(proc_alive(crest), "Crest still runs at the end")
         crest.kill()
     err = open(os.path.join(OUT, "crest-stderr.txt"), encoding="utf-8", errors="replace").read()
+    say("crest output (last 3000):\n" + err[-3000:])
     check("panicked" not in err, "Crest printed no panic")
     say(f"{len(FAILURES)} failure(s)")
     for f in FAILURES:
