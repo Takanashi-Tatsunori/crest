@@ -140,7 +140,8 @@ fn mode_glyph(langid: u32, open: bool, conversion: u32) -> Option<&'static str> 
 fn target() -> Option<HWND> {
     let own = |h: HWND| {
         let mut pid = 0u32;
-        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) } != 0 && pid == std::process::id()
+        let tid = unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+        tid != 0 && pid == std::process::id()
     };
     let front = unsafe { GetForegroundWindow() };
     let w = if !front.is_invalid() && !own(front) { front } else { super::tasks::front_app()? };
