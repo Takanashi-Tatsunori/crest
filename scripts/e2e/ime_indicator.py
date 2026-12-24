@@ -307,6 +307,9 @@ SEED = """(() => {
       t.zones = z;
       s.taskbar = t;
       localStorage.setItem('notch:settings', JSON.stringify(s));
+      // The page that writes gets no storage event of its own, so its settings store would keep the old copy in memory and write
+      // it back at its next change (storeCore.ts): this event has it read the new one.
+      window.dispatchEvent(new StorageEvent('storage', { key: 'notch:settings' }));
       const back = JSON.parse(localStorage.getItem('notch:settings'));
       if (!back.taskbar.enabled) return null;
       return JSON.stringify({ enabled: back.taskbar.enabled, right: back.taskbar.zones.right, keys: Object.keys(back).length });
@@ -332,31 +335,43 @@ def main():
 
     # The bar on, with Windows' input indicator in it, and the first-run setup counted done: as a user who added the button.
     # Tried on each of Crest's pages until one has its storage ready, and read back.
-    seeded = None
-    for attempt in range(40):
+    # Seeded, read back after a pause (a later write by a page would show there), Crest started again: until the bar comes up,
+    # three rounds at most.
+    bar_up = False
+    for round_ in range(3):
+        seeded = None
+        for attempt in range(40):
+            for t in targets():
+                try:
+                    pg = Page(t)
+                    where = pg.eval("JSON.stringify({ href: location.href, ready: document.readyState })")
+                    seeded = pg.eval(SEED)
+                    say(f"round {round_} seed try {attempt} on {where}: {seeded}")
+                    if seeded:
+                        break
+                except Exception as e:
+                    say("seed try failed:", e)
+            if seeded:
+                break
+            time.sleep(1)
+        check(seeded is not None, f"round {round_}: the bar and its input indicator turned on in Crest's settings")
+        time.sleep(5)
         for t in targets():
             try:
-                pg = Page(t)
-                where = pg.eval("JSON.stringify({ href: location.href, ready: document.readyState })")
-                seeded = pg.eval(SEED)
-                say(f"seed try {attempt} on {where}: {seeded}")
-                if seeded:
-                    break
+                say(f"round {round_} settings 5 s later on {t['url']}:", Page(t).eval(
+                    "(() => { try { const s = JSON.parse(localStorage.getItem('notch:settings')); return JSON.stringify({ enabled: s.taskbar && s.taskbar.enabled, setup: s.setup }); } catch (e) { return String(e); } })()"))
             except Exception as e:
-                say("seed try failed:", e)
-        if seeded:
+                say("read back failed:", e)
+        crest.kill()
+        crest.wait()
+        time.sleep(3)
+        crest = start_crest()
+        say(f"round {round_}: crest started again, pid", crest.pid)
+        if page("taskbar.html", wait=40) is not None:
+            bar_up = True
             break
-        time.sleep(1)
-    check(seeded is not None, "the bar and its input indicator turned on in Crest's settings")
-    say("seeded settings:", seeded)
-    # Crest reads its settings as it starts: let the WebView write them to disk, then start it again.
-    time.sleep(10)
-    crest.kill()
-    crest.wait()
-    time.sleep(3)
-    crest = start_crest()
-    say("crest started again, pid", crest.pid)
-    time.sleep(15)
+        say(f"round {round_}: no bar; pages:", [t["url"] for t in targets()])
+    check(bar_up, "the bar came up after the settings were written")
     say("pages after restart:", [t["url"] for t in targets()])
 
     notepad = subprocess.Popen(["notepad.exe"])
