@@ -32,6 +32,7 @@ pub(crate) mod start;
 pub(crate) mod taskband;
 pub(crate) mod tasks;
 pub(crate) mod toggles;
+pub(crate) mod trace;
 pub(crate) mod tray;
 pub(crate) mod traywire;
 pub(crate) mod widgets;

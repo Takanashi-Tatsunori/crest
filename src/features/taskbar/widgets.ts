@@ -78,6 +78,13 @@ export function imeFont(lang: string, region: string): { tag: string; family: st
 export const IME_CLICK_GAP = 350;
 /** Whether a click at `now` (ms) switches the input mode, the last one that did having been at `last`. */
 export const imeClickCounts = (last: number | null, now: number): boolean => last === null || now - last >= IME_CLICK_GAP || now < last;
+/**
+ * Whether a click at (`x`, `y`) is on the input mode icon, whose box is `mode` (null without one). By the pointer's place, not
+ * the click's target: a bar button holds the pointer from its press (press.ts `startPress`, for a drag), so the click that ends
+ * the press lands on the button itself and never on the icon inside it.
+ */
+export const onModeIcon = (mode: { left: number; right: number; top: number; bottom: number } | null, x: number, y: number): boolean =>
+  mode !== null && x >= mode.left && x < mode.right && y >= mode.top && y < mode.bottom;
 
 /** What the privacy button shows, in Windows' order. */
 export const privacyParts = (p: PrivacyState): ("mic" | "camera" | "location")[] => (["mic", "camera", "location"] as const).filter((k) => p[k]);

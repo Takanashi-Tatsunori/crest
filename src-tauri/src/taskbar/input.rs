@@ -329,6 +329,7 @@ fn may_toggle(busy: bool, last: Option<Instant>, now: Instant) -> bool {
 /// under way, or within `TOGGLE_GAP` of the last, does nothing; one that cannot read the input method changes nothing.
 #[tauri::command]
 pub fn taskbar_ime_toggle(app: AppHandle) {
+    super::trace::note("taskbar_ime_toggle");
     {
         let mut at = TOGGLED_AT.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
@@ -365,6 +366,7 @@ fn toggle() -> Option<HWND> {
     let open = ime_control(ime, IMC_GETOPENSTATUS, 0)?;
     let conversion = ime_control(ime, IMC_GETCONVERSIONMODE, 0)?;
     let (set_open, set_conversion) = toggled(langid, open != 0, conversion as u32);
+    super::trace::note(&format!("toggle {:?} ime {:?} open {open} conv {conversion:#x} -> {set_open:?} {set_conversion:?}", w.0, ime.0));
     if let Some(o) = set_open {
         ime_control(ime, IMC_SETOPENSTATUS, o as isize)?;
     }
@@ -388,7 +390,11 @@ fn give_back(app: &AppHandle, w: HWND) {
         let front = unsafe { GetForegroundWindow() };
         let tid = if front.is_invalid() { 0 } else { unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) } };
         if tid != 0 && pid == std::process::id() && unsafe { IsWindow(Some(w)) }.as_bool() {
-            let _ = unsafe { SetForegroundWindow(w) };
+            super::trace::note("give_back SetForegroundWindow");
+            let done = unsafe { SetForegroundWindow(w) }.as_bool();
+            super::trace::note(&format!("give_back done {done}"));
+        } else {
+            super::trace::note(&format!("give_back skipped, front {:?} pid {pid}", front.0));
         }
     });
 }

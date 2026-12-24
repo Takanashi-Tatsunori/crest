@@ -7,7 +7,7 @@ import { systemDark } from "../../../notch/glass/media";
 import { systemControls, taskbar, type Hotspot } from "../../../platform/services";
 import { privacy } from "../../privacy/store";
 import { inputLang, startInput } from "../input";
-import { imeClickCounts, imeFont, methodShort, privacyParts, widgetWidth } from "../widgets";
+import { imeClickCounts, onModeIcon, imeFont, methodShort, privacyParts, widgetWidth } from "../widgets";
 import { recycleName, type SysId } from "../model";
 import { barShown, recycleBin } from "../store";
 import { HOTSPOT_EVERY, HOVER_GAP, deskIconsName, deskIconsNote, ejectName, hotspotName, hotspotNote, hotspotOpens } from "../toggles";
@@ -187,8 +187,10 @@ function InputButton({ item, dragged }: { item: Omit<ItemProps, "onClick" | "chi
       onClick={(e) => {
         if (dragged(e)) return;
         holdBriefly();
-        // The mode icon (or the mode icon alone) switches the input method; the indicator opens Windows' switcher.
-        const onMode = !lang.indicator || (e.target instanceof Element && e.target.closest("[data-ime-mode]") !== null);
+        // The mode icon (or the mode icon alone) switches the input method; the indicator opens Windows' switcher. Told apart by
+        // where the pointer is (`onModeIcon`): the button holds the pointer from the press, so the click's target is the button.
+        const mode = e.currentTarget.querySelector("[data-ime-mode]")?.getBoundingClientRect() ?? null;
+        const onMode = !lang.indicator || onModeIcon(mode, e.clientX, e.clientY);
         if (!onMode) return void taskbar.shell("input").catch(() => {});
         const now = Date.now();
         if (!imeClickCounts(lastImeClick, now)) return;

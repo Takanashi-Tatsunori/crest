@@ -218,6 +218,7 @@ fn system_exe(root: Option<std::ffi::OsString>, exe: &str) -> PathBuf {
 /// Keyboard and Show desktop run on a thread of their own.
 #[tauri::command]
 pub fn taskbar_shell(action: String) -> Result<(), String> {
+    super::trace::note(&format!("taskbar_shell {action}"));
     let vks: &[VIRTUAL_KEY] = match action.as_str() {
         "taskmgr" | "keyboard" => {
             // ShellExecute wants COM, and where Task Manager's manifest asks for elevation (older builds) it may wait on the

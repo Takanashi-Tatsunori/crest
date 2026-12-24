@@ -267,14 +267,14 @@ PROBE = """(() => {
                detail: e.detail, x: e.clientX, y: e.clientY, prevented: e.defaultPrevented };
     };
     for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'pointercancel', 'lostpointercapture']) {
-      document.addEventListener(t, (e) => { window.__probe.push(d(e)); if (t === 'click' && e.target instanceof Element && e.target.closest('[data-ime-mode]')) window.__imeClicks++; }, true);
+      document.addEventListener(t, (e) => window.__probe.push(d(e)), true);
     }
     window.addEventListener('blur', () => window.__probe.push({ t: 'window blur', ms: Math.round(performance.now()) }));
     window.addEventListener('focus', () => window.__probe.push({ t: 'window focus', ms: Math.round(performance.now()) }));
     try {
       const ti = window.__TAURI_INTERNALS__;
       const inv = ti.invoke.bind(ti);
-      ti.invoke = (cmd, ...rest) => { window.__probe.push({ t: 'invoke', cmd, ms: Math.round(performance.now()) }); return inv(cmd, ...rest); };
+      ti.invoke = (cmd, ...rest) => { window.__probe.push({ t: 'invoke', cmd, ms: Math.round(performance.now()) }); if (cmd === 'taskbar_ime_toggle') window.__imeClicks++; return inv(cmd, ...rest); };
     } catch (e) { window.__probe.push({ t: 'no invoke wrap', err: String(e) }); }
   }
   return window.__imeClicks;
@@ -282,7 +282,7 @@ PROBE = """(() => {
 
 
 def page_clicks(bar):
-    """How many clicks the bar's page has seen on the mode icon: whether a click reached it, not something behind the bar."""
+    """How many times the bar's page asked Crest to switch the input mode: whether a click reached the mode icon and counted as one."""
     try:
         return int(bar.eval(PROBE))
     except Exception:
@@ -379,7 +379,7 @@ SEED = """(() => {
 # ---- the run ----
 
 def start_crest():
-    env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORT}", RUST_BACKTRACE="1")
+    env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORT}", RUST_BACKTRACE="1", CREST_TRACE_MSGS="1")
     err = open(os.path.join(OUT, "crest-stderr.txt"), "ab")
     return subprocess.Popen([EXE], env=env, stdout=err, stderr=err)
 
@@ -504,7 +504,7 @@ def main():
             say(f"[{lang}] slow click {i + 1}: front before and every 100 ms after: {seen}")
             if i < 3:
                 say(f"[{lang}] slow click {i + 1}: the page saw {page_events(bar)}")
-            check(page_clicks(bar) == counted + 1, f"[{lang}] slow click {i + 1}: the click reached the mode icon on the bar's page")
+            check(page_clicks(bar) == counted + 1, f"[{lang}] slow click {i + 1}: the bar's page asked Crest to switch the input mode")
             after = ime_state(hwnd)
             shown = wait_mode(bar, expected_mode(lang, after) if after else None)
             check(foreground_pid() == notepad.pid, f"[{lang}] slow click {i + 1}: Notepad keeps the keyboard")
@@ -634,7 +634,7 @@ def reproduce_old_trigger(crest, empty):
         + (f"Crest DIED after {died:.1f} s" if died is not None else "Crest still runs after 40 s"))
     time.sleep(1.0)
     tail = read_err()[MAIN_END["err_len"]:]
-    say("diagnostic: Crest's output during it:\n" + tail[-15000:])
+    say("diagnostic: Crest's output during it:\n" + tail[-60000:])
 
 
 def read_err():
@@ -663,7 +663,7 @@ if __name__ == "__main__":
         check(proc_alive(crest), "Crest still runs at the end")
     if crest is not None and proc_alive(crest):
         crest.kill()
-    say("crest output during the test (last 15000):\n" + err[-15000:])
+    say("crest output during the test (last 60000):\n" + err[-60000:])
     check("panicked" not in err, "Crest printed no panic during the test")
     say(f"{len(FAILURES)} failure(s)")
     for f in FAILURES:

@@ -1088,6 +1088,8 @@ pub fn run() {
             // Setup runs on the main thread, so this is in place before the first show.
             #[cfg(windows)]
             {
+                // The end-to-end test's record of the main thread's messages, off unless it asks (taskbar/trace.rs).
+                taskbar::trace::install();
                 display::keep_out_of_alt_tab(&window);
                 display::keep_below(&window);
             }

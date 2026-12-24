@@ -4,7 +4,7 @@ import { PART_IDS, type PartId } from "../../notch/row/parts.ts";
 import { DEFAULT_OFF, TOOL_IDS } from "../../settings/tools.ts";
 import { TASKBAR_DEFAULTS, TOOL_BUTTONS, type BarItem, type Zone } from "./model.ts";
 import { statusPill } from "./statusModel.ts";
-import { SLIDE_KEEP_MS, addWidget, addableSys, addableTools, applyChoice, chosenChoice, privacyOnBar, privacyParts, clockHasSeconds, barPartsFor, barSources, barWidgets, hasWidgetMenu, imeClickCounts, imeFont, isSys, isTool, isWidget, methodShort, pillWidget, previewInk, removeWidget, shownZones, sourcesAfter, sysPrimaryOnly, todoOnBar, toolOf, toolShown, trashable, variantKey, weatherWanted, widgetChoices, widgetPanel, widgetScale, widgetTool, widgetWidth } from "./widgets.ts";
+import { SLIDE_KEEP_MS, addWidget, addableSys, addableTools, applyChoice, chosenChoice, privacyOnBar, privacyParts, clockHasSeconds, barPartsFor, barSources, barWidgets, hasWidgetMenu, imeClickCounts, imeFont, onModeIcon, isSys, isTool, isWidget, methodShort, pillWidget, previewInk, removeWidget, shownZones, sourcesAfter, sysPrimaryOnly, todoOnBar, toolOf, toolShown, trashable, variantKey, weatherWanted, widgetChoices, widgetPanel, widgetScale, widgetTool, widgetWidth } from "./widgets.ts";
 
 test("a widget's preview wears the bar's ink: Dark's under Liquid Glass + whatever the surface, the closed notch's on Notch, the theme's otherwise", () => {
   const dark = { "--color-label": "white", "--theme-accent": "blue" }, closed = { "--color-label": "white", "--accent": "red" };
@@ -357,4 +357,16 @@ test("clicks on the input mode icon close together count once", () => {
   assert.equal(imeClickCounts(1000, 1350), true);
   // A clock set back does not stop the icon for good.
   assert.equal(imeClickCounts(5000, 1000), true);
+});
+
+test("a click is on the input mode icon by where the pointer is, the icon's box only", () => {
+  const box = { left: 10, right: 40, top: 0, bottom: 48 };
+  assert.equal(onModeIcon(box, 10, 20), true);
+  assert.equal(onModeIcon(box, 39.5, 47), true);
+  // The language indicator beside it, and outside the bar.
+  assert.equal(onModeIcon(box, 40, 20), false);
+  assert.equal(onModeIcon(box, 5, 20), false);
+  assert.equal(onModeIcon(box, 20, 48), false);
+  // No mode icon: never on it.
+  assert.equal(onModeIcon(null, 20, 20), false);
 });
