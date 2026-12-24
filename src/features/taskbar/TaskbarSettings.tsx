@@ -85,7 +85,7 @@ export function TaskbarSwitch() {
 
 /** Taskbar → General: the bar on or off, whether it slides away when a window touches it, what a double click beside its buttons does, and where the system icons it leaves out are. */
 export function TaskbarGeneral() {
-  const { enabled, autoHide, activeScreenOnly, hideAlways, hideMotion, windowAnimation, shape, emptyDouble, flashing, wheelVolume, batteryPercent, statusIcons, allScreens, appsOn, clockAll, winKeys } = settings.use().taskbar;
+  const { enabled, autoHide, activeScreenOnly, hideAlways, hideMotion, windowAnimation, shape, keepClear, emptyDouble, flashing, wheelVolume, batteryPercent, statusIcons, allScreens, appsOn, clockAll, winKeys } = settings.use().taskbar;
   // The Store package cannot hand the Windows keys to the bar (Rust keys.rs): no switch there.
   const store = update.use().store;
   // Bars that stay up with auto-hide on (Rust front.rs `stays_up`), read as the page opens and when the switch changes.
@@ -93,7 +93,7 @@ export function TaskbarGeneral() {
   useEffect(() => void taskbar.slideBlocked().then(setBlocked, () => {}), [autoHide]);
   // Whether a docked bar can reserve its strip (Rust reserve.rs), read as the page opens and when shape or auto-hide change.
   const [reachable, setReachable] = useState(true);
-  useEffect(() => void taskbar.reserveReachable().then(setReachable, () => {}), [autoHide, shape]);
+  useEffect(() => void taskbar.reserveReachable().then(setReachable, () => {}), [autoHide, shape, keepClear]);
   // Where the bar's Windows keys stand (Rust keys.rs), read as the page opens and followed as Rust applies them.
   const [keys, setKeys] = useState<KeysStatus>("off");
   useEffect(() => {
@@ -127,7 +127,7 @@ export function TaskbarGeneral() {
                 {t("Auf einem Bildschirm kann die Leiste nicht weggleiten: Dort endet der Arbeitsbereich vor dem Rand, oder dahinter liegt ein anderer Bildschirm")}
               </span>
             )}
-            {enabled && shape === "docked" && !autoHide && !reachable && (
+            {enabled && (shape === "docked" || keepClear) && !autoHide && !reachable && (
               <span className="mt-1 flex items-start gap-1 text-caution">
                 <WarningCircle aria-hidden size={12} weight="fill" className="mt-px shrink-0" />
                 {t("Ein anderes Programm steht an der Stelle der Windows-Taskleiste: Die angedockte Leiste reserviert keinen Platz, maximierte Fenster reichen unter sie")}

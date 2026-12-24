@@ -1511,10 +1511,13 @@ export type KeysStatus = "off" | "busy" | "on" | "partial" | "held" | "later" | 
 export type RecycleBin = { items: number; bytes: number };
 
 /**
- * The input language as Windows' indicator by the tray writes it: "ITA" over "IT" (taskbar/input.rs), and the input method's name
- * from Windows' text services, null for a plain keyboard layout ("Microsoft Pinyin" and "微信输入法" share the zh-CN one, #99).
+ * The input language as Windows 11 draws it by the tray (taskbar/input.rs): the language indicator, "ITA" over "IT", shown only
+ * with two or more keyboard layouts (`indicator`), with the one glyph Windows draws for an input method in its place (`glyph`:
+ * Ⓙ, 한, 拼, ㄅ); the input method's name from Windows' text services, null for a plain keyboard layout ("Microsoft Pinyin" and
+ * "微信输入法" share the zh-CN one, #99); and the input mode icon of a Chinese, Japanese or Korean input method (`mode`: あ, カ,
+ * Ａ, _ｶ, _A, A, 가, 中, 英), null where there is none or it cannot be read.
  */
-export type InputLang = { lang: string; region: string; method: string | null };
+export type InputLang = { lang: string; region: string; method: string | null; indicator: boolean; glyph: string | null; mode: string | null };
 
 /**
  * The mobile hotspot (taskbar/toggles.rs): on, off, switching, or why it cannot be used (no internet, a policy, the system, this PC);
@@ -1607,6 +1610,8 @@ export const taskbar = {
   shell: (action: "start" | "winx" | "quick" | "taskmgr" | "search" | "taskview" | "widgets" | "input" | "desktop" | "keyboard" | "cast"): Promise<void> => (isNative ? invoke("taskbar_shell", { action }) : Promise.resolve()),
   /** The keyboard language of the window in front, as Windows' indicator writes it; null with one layout installed. */
   input: (): Promise<InputLang | null> => (isNative ? invoke<InputLang | null>("taskbar_input") : Promise.resolve(null)),
+  /** A click on the input mode icon: the input method in front switches as Windows' own icon does (あ ⇄ A, 가 ⇄ A, 中 ⇄ 英). */
+  imeToggle: (): Promise<void> => (isNative ? invoke("taskbar_ime_toggle") : Promise.resolve()),
   /** The input language each time it changes; Rust sends it to the primary bar only. */
   onInput(handler: (lang: InputLang | null) => void): () => void {
     if (!isNative) return () => {};

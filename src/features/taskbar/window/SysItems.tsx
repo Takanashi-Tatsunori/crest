@@ -162,33 +162,55 @@ export function SearchBoxFace({ k }: { k: number }) {
 }
 
 /**
- * The input language, as Windows' indicator by the tray: the language over the region ("ITA" over "IT"), nothing while Windows has
- * one keyboard layout and it is not Chinese, Japanese or Korean. An input method other than a plain layout takes the region's place
- * by its short name ("ZHO" over "微信"), and its full name goes in the button's name and label: Microsoft Pinyin, WeChat Input, Rime
- * and Sogou share one layout (#99). It follows the window in front (taskbar/input.rs); a click opens Windows' switcher, as Win+Space.
+ * The input language, as Windows 11 draws it by the tray (taskbar/input.rs): the language indicator, "ITA" over "IT", only while
+ * Windows has two or more keyboard layouts, with the one glyph Windows draws for an input method in its place (Ⓙ, 한, 拼, ㄅ; other
+ * input methods keep the language over the method's short name, "ZHO" over "微信": Microsoft Pinyin, WeChat Input, Rime and Sogou
+ * share one layout, #99); and beside it the input mode icon of a Chinese, Japanese or Korean input method (あ / カ / Ａ / _ｶ / _A /
+ * A, 가 / A, 中 / 英), with Japanese alone only that icon, as Windows. Both follow the window in front. A click on the indicator
+ * opens Windows' switcher, as Win+Space; a click on the mode icon switches the input method, as a click on Windows' own (あ ⇄ A).
  */
 function InputButton({ item, dragged }: { item: Omit<ItemProps, "onClick" | "children">; dragged: (e: { detail: number }) => boolean }) {
   useEffect(() => startInput(), []);
   const lang = inputLang.use();
   const { taskbar: bar } = settings.use();
-  if (!lang) return null;
+  if (!lang || (!lang.indicator && !lang.mode)) return null;
   const k = widgetScale(bar.height, bar.iconSize, bar.widgetSize);
-  const name = lang.method ? t("Eingabesprache: {lang}, {method}", { lang: lang.lang, method: lang.method }) : t("Eingabesprache: {lang}", { lang: lang.lang });
+  const named = lang.method ? t("Eingabesprache: {lang}, {method}", { lang: lang.lang, method: lang.method }) : t("Eingabesprache: {lang}", { lang: lang.lang });
+  const name = lang.mode ? `${named}, ${t("Eingabemodus: {mode}", { mode: lang.mode })}` : named;
+  const both = lang.indicator && lang.mode !== null;
+  // A mode icon alone is one glyph, as wide as an icon; beside the indicator it takes room of its own.
+  const modeWidth = Math.round(item.size * 0.75);
   return (
     <Item
       {...item}
       name={name}
-      {...(lang.method && { hoverLabel: name })}
+      {...((lang.method || lang.mode) && { hoverLabel: name })}
       magnify={undefined}
+      {...(both && { width: item.size + 16 + modeWidth })}
       onClick={(e) => {
         if (dragged(e)) return;
         holdBriefly();
-        void taskbar.shell("input").catch(() => {});
+        // The mode icon's half (or the mode icon alone) switches the input method; the indicator opens Windows' switcher.
+        const onMode = !lang.indicator || (e.target instanceof Element && e.target.closest("[data-ime-mode]") !== null);
+        void (onMode ? taskbar.imeToggle() : taskbar.shell("input")).catch(() => {});
       }}
     >
-      <span aria-hidden className="block" style={{ zoom: k }}>
-        <span className={LINE}>{lang.lang}</span>
-        <span className={LINE}>{lang.method ? methodShort(lang.method) : lang.region}</span>
+      <span aria-hidden className="flex items-center" style={{ zoom: k }}>
+        {lang.indicator && (
+          lang.glyph ? (
+            <span className="block whitespace-nowrap text-center text-body font-medium text-label">{lang.glyph}</span>
+          ) : (
+            <span className="block">
+              <span className={LINE}>{lang.lang}</span>
+              <span className={LINE}>{lang.method ? methodShort(lang.method) : lang.region}</span>
+            </span>
+          )
+        )}
+        {lang.mode && (
+          <span data-ime-mode className="block whitespace-nowrap text-center text-body font-medium text-label" style={both ? { minWidth: modeWidth / k, marginInlineStart: 4 } : undefined}>
+            {lang.mode}
+          </span>
+        )}
       </span>
     </Item>
   );

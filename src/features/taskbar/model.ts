@@ -110,8 +110,11 @@ export interface TaskbarSettings {
   batteryPercent: boolean;
   /** How Stato draws the network, the volume and the battery, each in its own style (STATUS_STYLES). */
   statusIcons: StatusIcons;
-  /** A shape other than Docked keeps its room in the work area all the same, its gaps included (bar.rs `strip`, #108). */
+  /** A shape other than Docked keeps its room in the work area all the same, its gaps included (bar.rs `strip`, #108). On by
+   *  default, as Windows' own taskbar keeps its room while it does not hide: maximized windows end above the bar. */
   keepClear: boolean;
+  /** `keepClear` was turned on once for settings saved before it was on by default; saved with it, so one turned off stays off. */
+  keepClearSeeded: boolean;
   /** A faint glow of colour along the search panel's edge (window/SearchGlow.tsx). */
   searchGlow: boolean;
   /** The other monitors get a bar too, as Windows' "Show my taskbar on all displays". */
@@ -201,7 +204,8 @@ export const TASKBAR_DEFAULTS: TaskbarSettings = {
   wheelVolume: false,
   batteryPercent: true,
   statusIcons: { net: "apple", sound: "apple", battery: "apple" },
-  keepClear: false,
+  keepClear: true,
+  keepClearSeeded: true,
   searchGlow: true,
   allScreens: true,
   appsOn: "own",
@@ -369,7 +373,9 @@ export function normalizeTaskbar(v: unknown): TaskbarSettings {
     wheelVolume: s.wheelVolume === true,
     batteryPercent: s.batteryPercent !== false,
     statusIcons: statusIcons(s.statusIcons, s.statusStyle),
-    keepClear: s.keepClear === true,
+    // Settings saved before Keep room was on by default get it on once (#108 kept maximized windows under a floating bar).
+    keepClear: s.keepClearSeeded === true ? s.keepClear === true : true,
+    keepClearSeeded: true,
     searchGlow: s.searchGlow !== false,
     allScreens: s.allScreens !== false,
     appsOn: APPS_ONS.includes(s.appsOn as AppsOn) ? (s.appsOn as AppsOn) : d.appsOn,

@@ -91,10 +91,14 @@ test("any saved value becomes valid bar settings", () => {
   // The search panel's glow too: settings saved before its switch keep it.
   assert.equal(normalizeTaskbar({}).searchGlow, true);
   assert.equal(normalizeTaskbar({ searchGlow: false }).searchGlow, false);
-  // Keep room for the bar starts off: the floating shapes float over the windows, as before it existed (#108).
-  assert.equal(normalizeTaskbar({}).keepClear, false);
-  assert.equal(normalizeTaskbar({ keepClear: true }).keepClear, true);
-  assert.equal(normalizeTaskbar({ keepClear: "yes" }).keepClear, false);
+  // Keep room for the bar starts on, as Windows' taskbar keeps its room: settings saved before get it on once, and one switched
+  // off after that stays off.
+  assert.equal(normalizeTaskbar({}).keepClear, true);
+  assert.equal(normalizeTaskbar({ keepClear: false }).keepClear, true);
+  assert.equal(normalizeTaskbar({ keepClear: false, keepClearSeeded: true }).keepClear, false);
+  assert.equal(normalizeTaskbar({ keepClear: true, keepClearSeeded: true }).keepClear, true);
+  assert.equal(normalizeTaskbar({ keepClear: "yes", keepClearSeeded: true }).keepClear, false);
+  assert.equal(normalizeTaskbar({}).keepClearSeeded, true);
   // The icons grow under the pointer unless switched off, and the hidden bar only slides unless it is told to fade too (#110).
   assert.equal(normalizeTaskbar({}).magnify, true);
   assert.equal(normalizeTaskbar({ magnify: false }).magnify, false);

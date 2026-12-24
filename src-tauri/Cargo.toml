@@ -174,6 +174,7 @@ windows = { version = "0.62", features = [
   "Win32_System_Memory",
   "Win32_System_LibraryLoader",
   "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Input_Ime",
   # The bar's input language: a keyboard layout's ISO names (taskbar/input.rs).
   "Win32_Globalization",
   # ... and the input method in use, which shares its layout with the others of its language (taskbar/input.rs, #99).

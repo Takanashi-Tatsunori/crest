@@ -246,6 +246,8 @@ unsafe fn run(ready: Sender<isize>, app: AppHandle) {
             }
             listen(window);
             tasks::begin(app.clone(), window);
+            // The input mode icon's reads, on a thread of their own (input.rs).
+            input::begin(app.clone());
             recycle::begin(app, window);
             let _ = ready.send(window.0 as isize);
             let mut msg = MSG::default();
@@ -312,6 +314,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             let _ = KillTimer(Some(hwnd), AUTOHIDE_TIMER);
             let _ = KillTimer(Some(hwnd), WALLPAPER_TIMER);
             recycle::end(hwnd);
+            input::end();
             let _ = DeregisterShellHookWindow(hwnd);
             PostQuitMessage(0);
         }
