@@ -154,6 +154,20 @@ def edit_child(hwnd):
     return kids[0] if kids else hwnd
 
 
+def focus_class(hwnd):
+    """The class of the window with the keyboard focus in `hwnd`'s thread."""
+    class GUITHREADINFO(ctypes.Structure):
+        _fields_ = [("cbSize", W.DWORD), ("flags", W.DWORD), ("hwndActive", W.HWND), ("hwndFocus", W.HWND), ("hwndCapture", W.HWND),
+                    ("hwndMenuOwner", W.HWND), ("hwndMoveSize", W.HWND), ("hwndCaret", W.HWND), ("rcCaret", W.RECT)]
+    info = GUITHREADINFO(cbSize=ctypes.sizeof(GUITHREADINFO))
+    tid = user32.GetWindowThreadProcessId(hwnd, None)
+    if not user32.GetGUIThreadInfo(tid, ctypes.byref(info)) or not info.hwndFocus:
+        return None
+    name = ctypes.create_unicode_buffer(64)
+    user32.GetClassNameW(info.hwndFocus, name, 64)
+    return f"{name.value} {info.hwndFocus}"
+
+
 def text_of(hwnd):
     n = user32.SendMessageW(hwnd, WM_GETTEXTLENGTH, 0, 0)
     buf = ctypes.create_unicode_buffer(n + 1)
@@ -492,7 +506,15 @@ def main():
             time.sleep(0.2)
         check(want_lang in label, f"[{lang}] the bar shows the language in front ({label!r})")
 
-        # Slow clicks: each one switches, and the bar follows the IME.
+        # A control for the typing check at the end: before any click, with the IME off, a plain key reaches Notepad's text and
+        # can be read back. If this fails, the check at the end says nothing about Crest.
+        edit = edit_child(hwnd)
+        user32.SetWindowTextW(edit, "")
+        type_keys([0x42])
+        time.sleep(0.5)
+        say(f"[{lang}] typing control: Notepad's text window {edit}, foreground {front_name()}, focus {focus_class(hwnd)}")
+        check(text_of(edit) == "b", f"[{lang}] control: a key typed before any click reaches Notepad ({text_of(edit)!r})")
+
         for i in range(8):
             if not proc_alive(crest):
                 break
@@ -550,8 +572,36 @@ def main():
         type_keys([0x41, 0x0D] if lang == "ja" else [0x52, 0x4B, 0x0D])  # ja: a Enter -> あ; ko: r k Enter -> 가 (2-set)
         time.sleep(0.5)
         typed = text_of(edit)
+        say(f"[{lang}] typing at the end: IME {ime_state(hwnd)}, foreground {front_name()}, focus {focus_class(hwnd)}, text {typed!r}")
         check(("あ" in typed) if lang == "ja" else ("가" in typed or "ㄱ" in typed), f"[{lang}] the IME still types after the clicks ({typed!r})")
         shot(indicator(bar) or ind, f"indicator-{lang}-end")
+
+        # The language indicator beside the mode icon: it opens Windows' switcher (Win+Space, start.rs), the path the clicks took
+        # before the mode icon was told apart by the pointer's place (runs 11 and 13 crashed on it). Three clicks, each closed.
+        if lang == "ja" and proc_alive(crest):
+            spot = bar.eval("""(() => {
+  const m = document.querySelector('[data-ime-mode]');
+  const b = m && m.closest('button');
+  if (!b) return null;
+  const r = b.getBoundingClientRect(), q = m.getBoundingClientRect();
+  const x = r.right - q.right > 8 ? (q.right + r.right) / 2 : q.left - r.left > 8 ? (r.left + q.left) / 2 : null;
+  return x === null ? null : JSON.stringify({ x, y: r.top + r.height / 2, sx: window.screenX, sy: window.screenY, dpr: devicePixelRatio });
+})()""")
+            say("language indicator spot:", spot)
+            if spot:
+                p = json.loads(spot)
+                lx, ly = (p["sx"] + p["x"]) * p["dpr"], (p["sy"] + p["y"]) * p["dpr"]
+                for i in range(3):
+                    shell_before = read_err().count("note taskbar_shell input")
+                    click(lx, ly)
+                    time.sleep(1.0)
+                    say(f"[{lang}] indicator click {i + 1}: front {front_name() if proc_alive(crest) else 'CREST GONE'}")
+                    check(read_err().count("note taskbar_shell input") == shell_before + 1, f"[{lang}] indicator click {i + 1}: Crest opened Windows' switcher")
+                    check(proc_alive(crest), f"[{lang}] indicator click {i + 1}: Crest still runs")
+                    if i == 0:
+                        ImageGrab.grab().save(os.path.join(OUT, "screen-switcher.png"))
+                    type_keys([0x1B])  # Escape closes the switcher
+                    time.sleep(0.5)
 
     ImageGrab.grab().save(os.path.join(OUT, "screen-end.png"))
     notepad.kill()
