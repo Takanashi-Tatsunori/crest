@@ -113,6 +113,13 @@ def foreground_pid():
     return pid.value
 
 
+def front_name():
+    h = user32.GetForegroundWindow()
+    buf = ctypes.create_unicode_buffer(64)
+    user32.GetClassNameW(h, buf, 64)
+    return f"{foreground_pid()}:{buf.value}"
+
+
 def notepad_window(pid):
     found = []
 
@@ -368,24 +375,6 @@ def main():
     if not check(bar is not None, "the bar's page is up"):
         return crest
 
-    # A control first: clicks on an empty part of the bar, away from every button, so a crash there is not the indicator's.
-    empty = bar.eval("""(() => {
-      for (const f of [0.08, 0.15, 0.25, 0.35, 0.45]) {
-        const x = innerWidth * f, y = innerHeight / 2, el = document.elementFromPoint(x, y);
-        if (el && !el.closest('button,[role=button],a,input')) return JSON.stringify({ x: screenX + x * devicePixelRatio, y: screenY + y * devicePixelRatio, el: el.tagName + '.' + el.className });
-      }
-      return null;
-    })()""")
-    say("empty spot on the bar:", empty)
-    if empty:
-        e = json.loads(empty)
-        for i in range(3):
-            click(e["x"], e["y"])
-            time.sleep(1.0)
-            check(proc_alive(crest), f"control: click {i + 1} on an empty part of the bar, Crest still runs")
-    if not proc_alive(crest):
-        return crest
-
     for lang in ("ja", "ko"):
         if not proc_alive(crest):
             break
@@ -420,8 +409,12 @@ def main():
             if not proc_alive(crest):
                 break
             before = ime_state(hwnd)
+            seen = [front_name()]
             click(x, y)
-            time.sleep(0.6)
+            for _ in range(6):
+                time.sleep(0.1)
+                seen.append(front_name() if proc_alive(crest) else "CREST GONE")
+            say(f"[{lang}] slow click {i + 1}: front before and every 100 ms after: {seen}")
             after = ime_state(hwnd)
             shown = wait_mode(bar, expected_mode(lang, after) if after else None)
             check(foreground_pid() == notepad.pid, f"[{lang}] slow click {i + 1}: Notepad keeps the keyboard")
@@ -470,6 +463,22 @@ def main():
 
     ImageGrab.grab().save(os.path.join(OUT, "screen-end.png"))
     notepad.kill()
+    if proc_alive(crest) and bar is not None:
+        # A control last: clicks on an empty part of the bar, away from every button, so a crash there is not the indicator's.
+        empty = bar.eval("""(() => {
+          for (const f of [0.08, 0.15, 0.25, 0.35, 0.45]) {
+            const x = innerWidth * f, y = innerHeight / 2, el = document.elementFromPoint(x, y);
+            if (el && !el.closest('button,[role=button],a,input')) return JSON.stringify({ x: screenX + x * devicePixelRatio, y: screenY + y * devicePixelRatio, el: el.tagName + '.' + el.className });
+          }
+          return null;
+        })()""")
+        say("empty spot on the bar:", empty)
+        if empty:
+            e = json.loads(empty)
+            for i in range(3):
+                click(e["x"], e["y"])
+                time.sleep(1.0)
+                check(proc_alive(crest), f"control: click {i + 1} on an empty part of the bar, Crest still runs")
     return crest
 
 
