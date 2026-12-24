@@ -43,7 +43,7 @@ imm32.ImmGetDefaultIMEWnd.restype = W.HWND
 imm32.ImmGetDefaultIMEWnd.argtypes = [W.HWND]
 
 WM_IME_CONTROL, IMC_GETCONVERSIONMODE, IMC_GETOPENSTATUS = 0x283, 1, 5
-WM_INPUTLANGCHANGEREQUEST, WM_GETTEXT, WM_GETTEXTLENGTH = 0x50, 0x0D, 0x0E
+WM_INPUTLANGCHANGEREQUEST, WM_SETTEXT, WM_GETTEXT, WM_GETTEXTLENGTH = 0x50, 0x0C, 0x0D, 0x0E
 SMTO_BLOCK, SMTO_ABORTIFHUNG = 1, 2
 HKL = {"ja": 0x04110411, "ko": 0x04120412, "en": 0x04090409}
 
@@ -245,7 +245,13 @@ def click(x, y):
 
 
 def key(vk, up=False):
-    user32.keybd_event(vk, 0, 2 if up else 0, 0)
+    # With the key's scan code, as a keyboard sends it: input methods read it as well as the virtual key.
+    user32.keybd_event(vk, user32.MapVirtualKeyW(vk, 0), 2 if up else 0, 0)
+
+
+def clear_text(edit):
+    """Empties Notepad's text. WM_SETTEXT itself: SetWindowText does not change a control in another app."""
+    user32.SendMessageW(edit, WM_SETTEXT, 0, ctypes.c_wchar_p(""))
 
 
 def type_keys(vks):
@@ -515,7 +521,7 @@ def main():
         # A control for the typing check at the end: before any click, with the IME off, a plain key reaches Notepad's text and
         # can be read back. If this fails, the check at the end says nothing about Crest.
         edit = edit_child(hwnd)
-        user32.SetWindowTextW(edit, "")
+        clear_text(edit)
         type_keys([0x42])
         time.sleep(0.5)
         say(f"[{lang}] typing control: Notepad's text window {edit}, foreground {front_name()}, focus {focus_class(hwnd)}")
@@ -575,9 +581,9 @@ def main():
                 break
             click(x, y)
             time.sleep(0.6)
-        user32.SetWindowTextW(edit, "")
+        clear_text(edit)
         type_keys([0x41, 0x0D] if lang == "ja" else [0x52, 0x4B, 0x0D])  # ja: a Enter -> あ; ko: r k Enter -> 가 (2-set)
-        time.sleep(0.5)
+        time.sleep(1.0)
         typed = text_of(edit)
         say(f"[{lang}] typing at the end: IME {ime_state(hwnd)}, foreground {front_name()}, focus {focus_class(hwnd)}, text {typed!r}")
         check(("あ" in typed) if lang == "ja" else ("가" in typed or "ㄱ" in typed), f"[{lang}] the IME still types after the clicks ({typed!r})")
@@ -586,18 +592,14 @@ def main():
         # The language indicator beside the mode icon: it opens Windows' switcher (Win+Space, start.rs), the path the clicks took
         # before the mode icon was told apart by the pointer's place (runs 11 and 13 crashed on it). Three clicks, each closed.
         if lang == "ja" and proc_alive(crest):
-            spot = bar.eval("""(() => {
-  const m = document.querySelector('[data-ime-mode]');
-  const b = m && m.closest('button');
-  if (!b) return null;
-  const r = b.getBoundingClientRect(), q = m.getBoundingClientRect();
-  const x = r.right - q.right > 8 ? (q.right + r.right) / 2 : q.left - r.left > 8 ? (r.left + q.left) / 2 : null;
-  return x === null ? null : JSON.stringify({ x, y: r.top + r.height / 2, sx: window.screenX, sy: window.screenY, dpr: devicePixelRatio });
-})()""")
-            say("language indicator spot:", spot)
+            now = indicator(bar)
+            say("language indicator, from the button's box:", now)
+            # The mode icon is the button's left half (あ Ⓙ): the indicator is its right half, a quarter in from the right.
+            spot = bool(now and now.get("mode") and (now["box"][2] - now["box"][0]) > 1.5 * 2 * (now["x"] - now["box"][0]))
+            check(spot, "[ja] the bar shows the language indicator beside the mode icon")
             if spot:
-                p = json.loads(spot)
-                lx, ly = (p["sx"] + p["x"]) * p["dpr"], (p["sy"] + p["y"]) * p["dpr"]
+                lx = (now["sx"] + now["box"][2] - (now["box"][2] - now["box"][0]) / 4) * now["dpr"]
+                ly = (now["sy"] + now["y"]) * now["dpr"]
                 for i in range(3):
                     shell_before = read_err().count("note taskbar_shell input")
                     click(lx, ly)
