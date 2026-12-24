@@ -290,6 +290,22 @@ def show_png(name):
         say(f"PNG {name} base64:", base64.b64encode(open(path, "rb").read()).decode())
 
 
+SEED = """(() => {
+      const s = JSON.parse(localStorage.getItem('notch:settings') || '{}');
+      s.setup = { done: true };
+      const t = s.taskbar || {};
+      t.enabled = true;
+      const z = t.zones || { left: [], center: ['start', 'apps'], right: ['tray', 'status', 'clock', 'crest'] };
+      if (!Object.values(z).some((items) => items.includes('sys:input'))) z.right = ['sys:input', ...(z.right || [])];
+      t.zones = z;
+      s.taskbar = t;
+      localStorage.setItem('notch:settings', JSON.stringify(s));
+      const back = JSON.parse(localStorage.getItem('notch:settings'));
+      if (!back.taskbar.enabled) return null;
+      return JSON.stringify({ enabled: back.taskbar.enabled, right: back.taskbar.zones.right, keys: Object.keys(back).length });
+    })()"""
+
+
 # ---- the run ----
 
 def start_crest():
@@ -308,18 +324,23 @@ def main():
     say("pages:", [t["url"] for t in targets()])
 
     # The bar on, with Windows' input indicator in it, and the first-run setup counted done: as a user who added the button.
-    seeded = notch.eval("""(() => {
-      const s = JSON.parse(localStorage.getItem('notch:settings') || '{}');
-      s.setup = { done: true };
-      const t = s.taskbar || {};
-      t.enabled = true;
-      const z = t.zones || { left: [], center: ['start', 'apps'], right: ['tray', 'status', 'clock', 'crest'] };
-      if (!Object.values(z).some((items) => items.includes('sys:input'))) z.right = ['sys:input', ...(z.right || [])];
-      t.zones = z;
-      s.taskbar = t;
-      localStorage.setItem('notch:settings', JSON.stringify(s));
-      return JSON.stringify({ enabled: t.enabled, right: z.right, keys: Object.keys(s).length });
-    })()""")
+    # Tried on each of Crest's pages until one has its storage ready, and read back.
+    seeded = None
+    for attempt in range(40):
+        for t in targets():
+            try:
+                pg = Page(t)
+                where = pg.eval("JSON.stringify({ href: location.href, ready: document.readyState })")
+                seeded = pg.eval(SEED)
+                say(f"seed try {attempt} on {where}: {seeded}")
+                if seeded:
+                    break
+            except Exception as e:
+                say("seed try failed:", e)
+        if seeded:
+            break
+        time.sleep(1)
+    check(seeded is not None, "the bar and its input indicator turned on in Crest's settings")
     say("seeded settings:", seeded)
     # Crest reads its settings as it starts: let the WebView write them to disk, then start it again.
     time.sleep(10)
