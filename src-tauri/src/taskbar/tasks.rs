@@ -412,6 +412,12 @@ pub(super) fn arm() {
     });
 }
 
+/// The window in front, never a bar (`FOREGROUND`): the app a click on the bar acts on, the input mode icon's too (input.rs).
+pub(super) fn front_app() -> Option<HWND> {
+    let h = FOREGROUND.load(Ordering::SeqCst);
+    (h != 0).then(|| HWND(h as _))
+}
+
 /// A window event (mod.rs `on_event`). The window in front is kept, unless it is a bar; a listed one is also the last app, and
 /// the desktop or a Crest window clears it. Start and the other shell windows leave it as it is.
 pub(super) fn on_event(event: u32, hwnd: HWND) {

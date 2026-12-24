@@ -24,7 +24,7 @@ use windows::Win32::UI::TextServices::{
     TF_PROFILETYPE_INPUTPROCESSOR,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, SendMessageTimeoutW, GUITHREADINFO, SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_IME_CONTROL,
+    GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsWindow, SendMessageTimeoutW, SetForegroundWindow, GUITHREADINFO, SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_IME_CONTROL,
 };
 
 use super::bar;
@@ -133,23 +133,34 @@ fn mode_glyph(langid: u32, open: bool, conversion: u32) -> Option<&'static str> 
     }
 }
 
-/// The IME window of the window that has the keyboard in front (the front window's when its thread names none), which answers
-/// `WM_IME_CONTROL` for that thread's input context, and whether that window is Crest's own. None without one.
-fn ime_window() -> Option<(HWND, bool)> {
-    unsafe {
-        let front = GetForegroundWindow();
-        if front.is_invalid() {
-            return None;
-        }
+/// The window whose input the icons show and a click switches: the one in front, or, while one of Crest's windows is in front (a
+/// click on the bar takes the front), the app that was in front before it (tasks.rs). Never one of Crest's own: their IME window
+/// answers on Crest's main thread, the WebViews', where a message sent from another thread is taken in the middle of tao's
+/// repaint, and tao aborts the app (`flush_paint_messages` assertion, seen in the end-to-end test).
+fn target() -> Option<HWND> {
+    let own = |h: HWND| {
         let mut pid = 0u32;
-        let tid = GetWindowThreadProcessId(front, Some(&mut pid));
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) } != 0 && pid == std::process::id()
+    };
+    let front = unsafe { GetForegroundWindow() };
+    let w = if !front.is_invalid() && !own(front) { front } else { super::tasks::front_app()? };
+    (!w.is_invalid() && unsafe { IsWindow(Some(w)) }.as_bool() && !own(w)).then_some(w)
+}
+
+/// The IME window of the focus in `w`'s thread, which takes WM_IME_CONTROL for it; None for one of Crest's own (`target`).
+fn ime_window(w: HWND) -> Option<HWND> {
+    unsafe {
+        let tid = GetWindowThreadProcessId(w, None);
         if tid == 0 {
             return None;
         }
         let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
-        let focus = if GetGUIThreadInfo(tid, &mut info).is_ok() && !info.hwndFocus.is_invalid() { info.hwndFocus } else { front };
+        let focus = if GetGUIThreadInfo(tid, &mut info).is_ok() && !info.hwndFocus.is_invalid() { info.hwndFocus } else { w };
+        // The IME window is the focus thread's own: another app's, never Crest's.
+        let mut pid = 0u32;
         let ime = ImmGetDefaultIMEWnd(focus);
-        (!ime.is_invalid()).then_some((ime, pid == std::process::id()))
+        let ok = !ime.is_invalid() && GetWindowThreadProcessId(ime, Some(&mut pid)) != 0 && pid != std::process::id();
+        ok.then_some(ime)
     }
 }
 
@@ -163,7 +174,7 @@ fn ime_control(ime: HWND, request: usize, value: isize) -> Option<isize> {
 
 /// The open status and conversion mode of the input method in front.
 fn ime_state() -> Option<(bool, u32)> {
-    let (ime, _) = ime_window()?;
+    let ime = ime_window(target()?)?;
     let open = ime_control(ime, IMC_GETOPENSTATUS, 0)? != 0;
     let conversion = ime_control(ime, IMC_GETCONVERSIONMODE, 0)? as u32;
     Some((open, conversion))
@@ -215,7 +226,9 @@ fn method(front_lang: u32) -> Option<String> {
 /// indicator (`shown`), or when the layout has no locale. Without the input mode, which only the mode thread reads (`poll`): it
 /// asks another app's IME window and may wait for it, which neither the main thread (the WebView's) nor the bar's thread may.
 pub(crate) fn current() -> Option<InputLang> {
-    let tid = unsafe { GetWindowThreadProcessId(GetForegroundWindow(), None) };
+    // The same window as the mode icon's (`target`); Windows' own window in front while none is.
+    let front = target().unwrap_or_else(|| unsafe { GetForegroundWindow() });
+    let tid = unsafe { GetWindowThreadProcessId(front, None) };
     // The low word is the language id, which is the locale id with the default sort.
     let langid = unsafe { GetKeyboardLayout(tid) }.0 as usize as u32 & 0xffff;
     if !shown(unsafe { GetKeyboardLayoutList(None) }, langid) {
@@ -235,9 +248,14 @@ pub(crate) fn current() -> Option<InputLang> {
     Some(InputLang { method, glyph, indicator: layouts >= 2, mode: None, ..lang })
 }
 
-/// The language id of the window in front.
+/// The language id of `target`, 0 without one.
 fn front_langid() -> u32 {
-    let tid = unsafe { GetWindowThreadProcessId(GetForegroundWindow(), None) };
+    target().map_or(0, langid_of)
+}
+
+/// The language id of `w`'s thread's keyboard layout.
+fn langid_of(w: HWND) -> u32 {
+    let tid = unsafe { GetWindowThreadProcessId(w, None) };
     unsafe { GetKeyboardLayout(tid) }.0 as usize as u32 & 0xffff
 }
 
@@ -314,7 +332,9 @@ pub fn taskbar_ime_toggle(app: AppHandle) {
         TOGGLING.store(true, Ordering::SeqCst);
     }
     let spawned = std::thread::Builder::new().name("crest-ime-toggle".into()).spawn(move || {
-        toggle();
+        if let Some(w) = toggle() {
+            give_back(w);
+        }
         std::thread::sleep(TOGGLE_SETTLE);
         poll(&app);
         TOGGLING.store(false, Ordering::SeqCst);
@@ -326,24 +346,35 @@ pub fn taskbar_ime_toggle(app: AppHandle) {
 
 /// The switch itself: the open status and conversion mode read, and only what `toggled` names written. Nothing is written
 /// unless both reads answered, so a busy or missing input method is left as it was.
-fn toggle() {
-    let langid = front_langid();
+fn toggle() -> Option<HWND> {
+    // One window for the language, the IME and the keyboard given back (`taskbar_ime_toggle`).
+    let w = target()?;
+    let langid = langid_of(w);
     if !cjk(langid) {
-        return;
+        return None;
     }
-    // Crest's own window in front (settings, the notch): its IME window answers on Crest's main thread, which runs the WebView
-    // and is not to be switched from under it.
-    let Some((ime, false)) = ime_window() else { return };
-    let Some(open) = ime_control(ime, IMC_GETOPENSTATUS, 0) else { return };
-    let Some(conversion) = ime_control(ime, IMC_GETCONVERSIONMODE, 0) else { return };
+    // Never Crest's own IME window (`target`).
+    let ime = ime_window(w)?;
+    let open = ime_control(ime, IMC_GETOPENSTATUS, 0)?;
+    let conversion = ime_control(ime, IMC_GETCONVERSIONMODE, 0)?;
     let (set_open, set_conversion) = toggled(langid, open != 0, conversion as u32);
     if let Some(o) = set_open {
-        if ime_control(ime, IMC_SETOPENSTATUS, o as isize).is_none() {
-            return;
-        }
+        ime_control(ime, IMC_SETOPENSTATUS, o as isize)?;
     }
     if let Some(c) = set_conversion {
         let _ = ime_control(ime, IMC_SETCONVERSIONMODE, c as isize);
+    }
+    Some(w)
+}
+
+/// After a switch, the keyboard goes back to the app switched, as after a click on Windows' own icon, so typing goes on there:
+/// only while one of Crest's windows still has it (the click took it), never from an app the user went to meanwhile.
+fn give_back(w: HWND) {
+    let mut pid = 0u32;
+    let front = unsafe { GetForegroundWindow() };
+    let ours = !front.is_invalid() && unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) } != 0 && pid == std::process::id();
+    if ours && unsafe { IsWindow(Some(w)) }.as_bool() {
+        let _ = unsafe { SetForegroundWindow(w) };
     }
 }
 

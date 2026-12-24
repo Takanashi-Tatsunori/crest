@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 
@@ -26,6 +27,7 @@ os.makedirs(OUT, exist_ok=True)
 LOG = open(os.path.join(OUT, "e2e.log"), "w", encoding="utf-8")
 PORT = 9222
 FAILURES = []
+MAIN_END = {}
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 imm32 = ctypes.WinDLL("imm32")
@@ -40,7 +42,7 @@ imm32.ImmGetDefaultIMEWnd.argtypes = [W.HWND]
 
 WM_IME_CONTROL, IMC_GETCONVERSIONMODE, IMC_GETOPENSTATUS = 0x283, 1, 5
 WM_INPUTLANGCHANGEREQUEST, WM_GETTEXT, WM_GETTEXTLENGTH = 0x50, 0x0D, 0x0E
-SMTO_ABORTIFHUNG = 2
+SMTO_BLOCK, SMTO_ABORTIFHUNG = 1, 2
 HKL = {"ja": 0x04110411, "ko": 0x04120412, "en": 0x04090409}
 
 
@@ -478,6 +480,7 @@ def main():
 
     ImageGrab.grab().save(os.path.join(OUT, "screen-end.png"))
     notepad.kill()
+    empty = None
     if proc_alive(crest) and bar is not None:
         # A control last: clicks on an empty part of the bar, away from every button, so a crash there is not the indicator's.
         empty = bar.eval("""(() => {
@@ -494,7 +497,75 @@ def main():
                 click(e["x"], e["y"])
                 time.sleep(1.0)
                 check(proc_alive(crest), f"control: click {i + 1} on an empty part of the bar, Crest still runs")
+    # Everything above is the test proper: its results are settled here, before the diagnostic below, which may end Crest.
+    MAIN_END["alive"] = proc_alive(crest)
+    MAIN_END["err_len"] = len(read_err())
+    if MAIN_END["alive"] and bar is not None and empty:
+        reproduce_old_trigger(crest, json.loads(empty))
     return crest
+
+
+def crest_window(pid):
+    """A visible top-level window of Crest: all of them are on its main thread, whose IME window is the one asked below."""
+    found = []
+
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def each(hwnd, _):
+        p = W.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+        if p.value == pid and user32.IsWindowVisible(hwnd):
+            found.append(hwnd)
+        return True
+    user32.EnumWindows(each, 0)
+    return found[0] if found else None
+
+
+def reproduce_old_trigger(crest, empty):
+    """Diagnostic, not a pass/fail check: what the earlier build did while Crest's bar was in front, done from outside. It sends
+    WM_IME_CONTROL reads to the IME window of Crest's main thread (the earlier build's mode thread did, every 200 ms) while
+    clicks on an empty part of the bar keep the bar in front and repainting. If Crest dies with tao's flush_paint_messages
+    assertion, that message is the trigger of the crash; if it lives, this proves nothing either way."""
+    h = crest_window(crest.pid)
+    ime = imm32.ImmGetDefaultIMEWnd(h) if h else None
+    say(f"diagnostic: Crest window {h}, its IME window {ime}")
+    if not ime:
+        say("diagnostic: no IME window found, skipped")
+        return
+    stop = threading.Event()
+    sent = [0, 0]
+
+    def send():
+        out = ctypes.c_size_t()
+        while not stop.is_set():
+            req = IMC_GETOPENSTATUS if sent[0] % 2 == 0 else IMC_GETCONVERSIONMODE
+            ok = user32.SendMessageTimeoutW(ime, WM_IME_CONTROL, req, 0, SMTO_BLOCK | SMTO_ABORTIFHUNG, 60, ctypes.byref(out))
+            sent[0] += 1
+            sent[1] += 1 if ok else 0
+            time.sleep(0.01)
+    t = threading.Thread(target=send, daemon=True)
+    t.start()
+    start = time.time()
+    died = None
+    while time.time() - start < 40:
+        click(empty["x"], empty["y"])
+        for _ in range(4):
+            time.sleep(0.1)
+            if not proc_alive(crest):
+                died = time.time() - start
+                break
+        if died is not None:
+            break
+    stop.set()
+    t.join(2)
+    say(f"diagnostic: {sent[0]} reads sent to Crest's own IME window, {sent[1]} answered; "
+        + (f"Crest DIED after {died:.1f} s" if died is not None else "Crest still runs after 40 s"))
+    time.sleep(1.0)
+    tail = read_err()[MAIN_END["err_len"]:]
+    say("diagnostic: Crest's output during it:\n" + tail[-15000:])
+
+
+def read_err():
+    return open(os.path.join(OUT, "crest-stderr.txt"), encoding="utf-8", errors="replace").read()
 
 
 if __name__ == "__main__":
@@ -510,12 +581,17 @@ if __name__ == "__main__":
             ImageGrab.grab().save(os.path.join(OUT, "screen-final.png"))
         except Exception:
             pass
-    if crest is not None:
+    err = read_err()
+    if "alive" in MAIN_END:
+        # The diagnostic after the test may end Crest on purpose: the test's own results are those from before it.
+        check(MAIN_END["alive"], "Crest still runs at the end of the test")
+        err = err[:MAIN_END["err_len"]]
+    elif crest is not None:
         check(proc_alive(crest), "Crest still runs at the end")
+    if crest is not None and proc_alive(crest):
         crest.kill()
-    err = open(os.path.join(OUT, "crest-stderr.txt"), encoding="utf-8", errors="replace").read()
-    say("crest output (last 15000):\n" + err[-15000:])
-    check("panicked" not in err, "Crest printed no panic")
+    say("crest output during the test (last 15000):\n" + err[-15000:])
+    check("panicked" not in err, "Crest printed no panic during the test")
     say(f"{len(FAILURES)} failure(s)")
     for f in FAILURES:
         say("  -", f)
