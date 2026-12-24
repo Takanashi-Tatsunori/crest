@@ -1,0 +1,422 @@
+"""End-to-end check of the taskbar's input indicator on a real Windows desktop (CI: windows-latest).
+
+Starts the built crest.exe with WebView2's remote debugging on, turns the bar and its input indicator on through the page's own
+localStorage, puts Notepad in front with the Japanese and then the Korean IME, and clicks the indicator with the real mouse, fast
+and slow, while the language also changes under it. It fails when Crest exits or prints a panic, when a slow click does not
+switch the IME, when the indicator shows another mode than Notepad's IME has, or when the IME no longer types after the clicks.
+It saves screenshots of the indicator and a log in the output folder.
+
+    python ime_indicator.py <crest.exe> <output folder>
+"""
+
+import ctypes
+import ctypes.wintypes as W
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+import websocket
+from PIL import ImageGrab
+
+EXE, OUT = sys.argv[1], sys.argv[2]
+os.makedirs(OUT, exist_ok=True)
+LOG = open(os.path.join(OUT, "e2e.log"), "w", encoding="utf-8")
+PORT = 9222
+FAILURES = []
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+imm32 = ctypes.WinDLL("imm32")
+kernel32 = ctypes.WinDLL("kernel32")
+user32.SendMessageTimeoutW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM, W.UINT, W.UINT, ctypes.POINTER(ctypes.c_size_t)]
+user32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+user32.GetWindowThreadProcessId.argtypes = [W.HWND, ctypes.POINTER(W.DWORD)]
+user32.GetKeyboardLayout.restype = ctypes.c_void_p
+user32.LoadKeyboardLayoutW.restype = ctypes.c_void_p
+imm32.ImmGetDefaultIMEWnd.restype = W.HWND
+imm32.ImmGetDefaultIMEWnd.argtypes = [W.HWND]
+
+WM_IME_CONTROL, IMC_GETCONVERSIONMODE, IMC_GETOPENSTATUS = 0x283, 1, 5
+WM_INPUTLANGCHANGEREQUEST, WM_GETTEXT, WM_GETTEXTLENGTH = 0x50, 0x0D, 0x0E
+SMTO_ABORTIFHUNG = 2
+HKL = {"ja": 0x04110411, "ko": 0x04120412, "en": 0x04090409}
+
+
+def say(*parts):
+    line = " ".join(str(p) for p in parts)
+    print(line, flush=True)
+    LOG.write(line + "\n")
+    LOG.flush()
+
+
+def check(ok, what):
+    say(("PASS " if ok else "FAIL ") + what)
+    if not ok:
+        FAILURES.append(what)
+    return ok
+
+
+# ---- Chrome DevTools Protocol, for the page's state (never for the clicks, which are the real mouse) ----
+
+def targets():
+    with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/list", timeout=3) as r:
+        return [t for t in json.load(r) if t.get("type") == "page"]
+
+
+class Page:
+    def __init__(self, target):
+        self.url = target["url"]
+        self.ws = websocket.create_connection(target["webSocketDebuggerUrl"], timeout=10, suppress_origin=True)
+        self.n = 0
+
+    def call(self, method, params=None):
+        self.n += 1
+        self.ws.send(json.dumps({"id": self.n, "method": method, "params": params or {}}))
+        while True:
+            msg = json.loads(self.ws.recv())
+            if msg.get("id") == self.n:
+                return msg
+
+    def eval(self, expr):
+        r = self.call("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True})
+        return r.get("result", {}).get("result", {}).get("value")
+
+
+def page(part, wait=60):
+    end = time.time() + wait
+    while time.time() < end:
+        try:
+            for t in targets():
+                if part in t["url"]:
+                    return Page(t)
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return None
+
+
+# ---- Win32 ----
+
+def proc_alive(p):
+    return p.poll() is None
+
+
+def foreground_pid():
+    pid = W.DWORD()
+    user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
+    return pid.value
+
+
+def notepad_window(pid):
+    found = []
+
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def each(hwnd, _):
+        p = W.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+        if p.value == pid and user32.IsWindowVisible(hwnd):
+            found.append(hwnd)
+        return True
+
+    user32.EnumWindows(each, 0)
+    return found[0] if found else None
+
+
+def edit_child(hwnd):
+    kids = []
+
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def each(h, _):
+        name = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(h, name, 64)
+        if name.value in ("Edit", "RichEditD2DPT", "RICHEDIT50W"):
+            kids.append(h)
+        return True
+
+    user32.EnumChildWindows(hwnd, each, 0)
+    return kids[0] if kids else hwnd
+
+
+def text_of(hwnd):
+    n = user32.SendMessageW(hwnd, WM_GETTEXTLENGTH, 0, 0)
+    buf = ctypes.create_unicode_buffer(n + 1)
+    user32.SendMessageW(hwnd, WM_GETTEXT, n + 1, buf)
+    return buf.value
+
+
+def ime_state(hwnd):
+    """Notepad's IME open status and conversion mode, read as any app can (imm.h WM_IME_CONTROL)."""
+    ime = imm32.ImmGetDefaultIMEWnd(edit_child(hwnd))
+    if not ime:
+        return None
+    out = ctypes.c_size_t()
+    if not user32.SendMessageTimeoutW(ime, WM_IME_CONTROL, IMC_GETOPENSTATUS, 0, SMTO_ABORTIFHUNG, 500, ctypes.byref(out)):
+        return None
+    opened = out.value != 0
+    if not user32.SendMessageTimeoutW(ime, WM_IME_CONTROL, IMC_GETCONVERSIONMODE, 0, SMTO_ABORTIFHUNG, 500, ctypes.byref(out)):
+        return None
+    return opened, out.value
+
+
+def expected_mode(lang, state):
+    """The glyph Windows draws for this state (the same table as input.rs mode_glyph, written out again here)."""
+    opened, conv = state
+    native, kata, full = conv & 1, conv & 2, conv & 8
+    if lang == "ja":
+        if not opened:
+            return "A"
+        if native and kata:
+            return "カ" if full else "_ｶ"
+        if native:
+            return "あ"
+        return "Ａ" if full else "_A"
+    if lang == "ko":
+        return "가" if opened and native else "A"
+    return None
+
+
+def layout_of(hwnd):
+    tid = user32.GetWindowThreadProcessId(hwnd, None)
+    return (user32.GetKeyboardLayout(tid) or 0) & 0xFFFFFFFF
+
+
+def set_language(hwnd, lang):
+    user32.LoadKeyboardLayoutW(f"{HKL[lang] & 0xFFFF:08X}", 0)
+    user32.PostMessageW(hwnd, WM_INPUTLANGCHANGEREQUEST, 0, HKL[lang])
+    end = time.time() + 3
+    while time.time() < end and layout_of(hwnd) != HKL[lang]:
+        time.sleep(0.05)
+    return layout_of(hwnd) == HKL[lang]
+
+
+MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x2, 0x4
+
+
+def click(x, y):
+    user32.SetCursorPos(int(x), int(y))
+    time.sleep(0.02)
+    user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+    user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+
+
+def key(vk, up=False):
+    user32.keybd_event(vk, 0, 2 if up else 0, 0)
+
+
+def type_keys(vks):
+    for vk in vks:
+        key(vk)
+        key(vk, True)
+        time.sleep(0.05)
+
+
+# ---- the indicator, as the bar's page draws it ----
+
+INDICATOR = """(() => {
+  const m = document.querySelector('[data-ime-mode]');
+  const any = m || document.querySelector('[aria-label*="Input"], [aria-label*="入力"]');
+  if (!any) return null;
+  const r = (m || any).getBoundingClientRect();
+  const box = (any.closest('button,[role=button]') || any).getBoundingClientRect();
+  return { mode: m ? m.textContent : null, x: r.left + r.width / 2, y: r.top + r.height / 2,
+           box: [box.left, box.top, box.right, box.bottom], sx: window.screenX, sy: window.screenY, dpr: devicePixelRatio,
+           font: m ? getComputedStyle(m).fontFamily : null, weight: m ? getComputedStyle(m).fontWeight : null,
+           label: (any.closest('[aria-label]') || any).getAttribute('aria-label') };
+})()"""
+
+
+def indicator(bar):
+    try:
+        return bar.eval(INDICATOR)
+    except Exception as e:
+        say("indicator read failed:", e)
+        return None
+
+
+def wait_mode(bar, want, wait=2.0):
+    end = time.time() + wait
+    got = None
+    while time.time() < end:
+        got = (indicator(bar) or {}).get("mode")
+        if got == want:
+            return got
+        time.sleep(0.1)
+    return got
+
+
+def screen_point(ind):
+    k = ind["dpr"]
+    return (ind["sx"] + ind["x"]) * k, (ind["sy"] + ind["y"]) * k
+
+
+def shot(ind, name):
+    k = ind["dpr"]
+    l, t, r, b = ind["box"]
+    sx, sy = ind["sx"], ind["sy"]
+    box = (int((sx + l) * k) - 30, int((sy + t) * k) - 10, int((sx + r) * k) + 30, int((sy + b) * k) + 10)
+    img = ImageGrab.grab(bbox=box)
+    img.save(os.path.join(OUT, f"{name}.png"))
+    img.resize((img.width * 4, img.height * 4)).save(os.path.join(OUT, f"{name}-x4.png"))
+
+
+# ---- the run ----
+
+def start_crest():
+    env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORT}")
+    err = open(os.path.join(OUT, "crest-stderr.txt"), "ab")
+    return subprocess.Popen([EXE], env=env, stdout=err, stderr=err)
+
+
+def main():
+    crest = start_crest()
+    say("crest pid", crest.pid)
+    notch = page("index.html") or page("tauri.localhost") or page("localhost")
+    if not check(notch is not None, "Crest's page answers over DevTools"):
+        return crest
+    say("pages:", [t["url"] for t in targets()])
+
+    # The bar on, with Windows' input indicator in it, and the first-run setup counted done: as a user who added the button.
+    seeded = notch.eval("""(() => {
+      const s = JSON.parse(localStorage.getItem('notch:settings') || '{}');
+      s.setup = { done: true };
+      const t = s.taskbar || {};
+      t.enabled = true;
+      const z = t.zones || { left: [], center: ['start', 'apps'], right: ['tray', 'status', 'clock', 'crest'] };
+      if (!Object.values(z).some((items) => items.includes('sys:input'))) z.right = ['sys:input', ...(z.right || [])];
+      t.zones = z;
+      s.taskbar = t;
+      localStorage.setItem('notch:settings', JSON.stringify(s));
+      return JSON.stringify({ enabled: t.enabled, right: z.right });
+    })()""")
+    say("seeded settings:", seeded)
+    for t in targets():
+        try:
+            Page(t).call("Page.reload")
+        except Exception as e:
+            say("reload", t["url"], e)
+    time.sleep(6)
+    say("pages after reload:", [t["url"] for t in targets()])
+
+    notepad = subprocess.Popen(["notepad.exe"])
+    hwnd = None
+    for _ in range(50):
+        hwnd = notepad_window(notepad.pid)
+        if hwnd:
+            break
+        time.sleep(0.2)
+    if not check(hwnd is not None, "Notepad opened"):
+        return crest
+    user32.ShowWindow(hwnd, 3)  # maximized: the work area left for the bar is visible in the screenshot too
+    time.sleep(0.5)
+
+    bar = page("taskbar.html", wait=30)
+    if not check(bar is not None, "the bar's page is up"):
+        return crest
+
+    for lang in ("ja", "ko"):
+        # Notepad in front with this language: a real click in its text, as a user would.
+        r = W.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(r))
+        click((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+        time.sleep(0.3)
+        if not check(set_language(hwnd, lang), f"[{lang}] Notepad has the {lang} IME (layout {layout_of(hwnd):#010x})"):
+            continue
+        time.sleep(1.0)
+        ind = None
+        for _ in range(30):
+            ind = indicator(bar)
+            if ind and ind.get("mode"):
+                break
+            time.sleep(0.2)
+        say(f"[{lang}] indicator:", json.dumps(ind, ensure_ascii=False))
+        if not check(bool(ind and ind.get("mode")), f"[{lang}] the bar shows an input mode"):
+            ImageGrab.grab().save(os.path.join(OUT, f"screen-{lang}-no-mode.png"))
+            continue
+        shot(ind, f"indicator-{lang}-before")
+        x, y = screen_point(ind)
+        say(f"[{lang}] clicking at {x:.0f},{y:.0f}")
+
+        state = ime_state(hwnd)
+        check(state is not None, f"[{lang}] Notepad's IME answers ({state})")
+        check(wait_mode(bar, expected_mode(lang, state)) == expected_mode(lang, state), f"[{lang}] indicator matches the IME before any click")
+
+        # Slow clicks: each one switches, and the bar follows the IME.
+        for i in range(8):
+            before = ime_state(hwnd)
+            click(x, y)
+            time.sleep(0.6)
+            after = ime_state(hwnd)
+            shown = wait_mode(bar, expected_mode(lang, after) if after else None)
+            check(foreground_pid() == notepad.pid, f"[{lang}] slow click {i + 1}: Notepad keeps the keyboard")
+            check(before is not None and after is not None and expected_mode(lang, before) != expected_mode(lang, after),
+                  f"[{lang}] slow click {i + 1}: the IME switched ({before} -> {after})")
+            check(after is not None and shown == expected_mode(lang, after), f"[{lang}] slow click {i + 1}: the bar shows {shown}, the IME is {expected_mode(lang, after) if after else None}")
+            check(proc_alive(crest), f"[{lang}] slow click {i + 1}: Crest still runs")
+            if i == 0:
+                shot(indicator(bar) or ind, f"indicator-{lang}-after-click")
+
+        # Fast clicks, 40 of them 30 to 120 ms apart: none may crash, and afterwards the bar and the IME agree.
+        for i in range(40):
+            click(x, y)
+            time.sleep(0.03 + (i % 4) * 0.03)
+        time.sleep(1.0)
+        after = ime_state(hwnd)
+        check(proc_alive(crest), f"[{lang}] 40 fast clicks: Crest still runs")
+        check(after is not None, f"[{lang}] 40 fast clicks: Notepad's IME still answers")
+        check(after is not None and wait_mode(bar, expected_mode(lang, after)) == expected_mode(lang, after), f"[{lang}] 40 fast clicks: the bar and the IME agree ({after})")
+
+        # Clicks while the language changes under them.
+        for i in range(12):
+            set_language(hwnd, ["ja", "ko", "en"][i % 3])
+            click(x, y)
+            time.sleep(0.15)
+        set_language(hwnd, lang)
+        time.sleep(1.0)
+        check(proc_alive(crest), f"[{lang}] clicks while the language changes: Crest still runs")
+        after = ime_state(hwnd)
+        check(after is not None and wait_mode(bar, expected_mode(lang, after)) == expected_mode(lang, after), f"[{lang}] after the language changes: the bar and the IME agree ({after})")
+
+        # The IME still types: on, then 'a' Enter gives the language's letter in Notepad.
+        edit = edit_child(hwnd)
+        for _ in range(3):
+            st = ime_state(hwnd)
+            if st and expected_mode(lang, st) in ("あ", "가"):
+                break
+            click(x, y)
+            time.sleep(0.6)
+        user32.SetWindowTextW(edit, "")
+        type_keys([0x41, 0x0D] if lang == "ja" else [0x52, 0x4B, 0x0D])  # ja: a Enter -> あ; ko: r k Enter -> 가 (2-set)
+        time.sleep(0.5)
+        typed = text_of(edit)
+        check(("あ" in typed) if lang == "ja" else ("가" in typed or "ㄱ" in typed), f"[{lang}] the IME still types after the clicks ({typed!r})")
+        shot(indicator(bar) or ind, f"indicator-{lang}-end")
+
+    ImageGrab.grab().save(os.path.join(OUT, "screen-end.png"))
+    notepad.kill()
+    return crest
+
+
+if __name__ == "__main__":
+    crest = None
+    try:
+        crest = main()
+    except Exception as e:
+        import traceback
+        say("ERROR", traceback.format_exc())
+        FAILURES.append(f"the run itself failed: {e}")
+    finally:
+        try:
+            ImageGrab.grab().save(os.path.join(OUT, "screen-final.png"))
+        except Exception:
+            pass
+    if crest is not None:
+        check(proc_alive(crest), "Crest still runs at the end")
+        crest.kill()
+    err = open(os.path.join(OUT, "crest-stderr.txt"), encoding="utf-8", errors="replace").read()
+    check("panicked" not in err, "Crest printed no panic")
+    say(f"{len(FAILURES)} failure(s)")
+    for f in FAILURES:
+        say("  -", f)
+    sys.exit(1 if FAILURES else 0)

@@ -3,7 +3,9 @@
 //! a Chinese, Japanese or Korean input method (あ / カ / Ａ / _ｶ / _A / A, 가 / A, 中 / 英), shown whenever one is in front.
 //! The language is read again when the front changes and on the shell hook's `HSHELL_LANGUAGE` (tasks.rs). The mode has no
 //! event outside the app that types, so while an input method is in front it is read every `MODE_EVERY` (`begin`) from the
-//! focused window's IME window (`WM_IME_CONTROL`), and sent only when it changed.
+//! focused window's IME window (`WM_IME_CONTROL`), and sent only when it changed. That read, and a click's switch, wait for
+//! another app, so they are only done on threads of their own: never on the main thread, which runs the WebViews, nor on the
+//! bar's thread, which keeps the shell hook.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -64,6 +66,10 @@ static RUN: AtomicU64 = AtomicU64::new(0);
 const TOGGLE_GAP: Duration = Duration::from_millis(350);
 /// How long after a switch the mode is read again, for the bar to show the new one.
 const TOGGLE_SETTLE: Duration = Duration::from_millis(120);
+/// Set to have the mode thread read the mode at its next look (`NUDGE_EVERY`), not after the rest of `MODE_EVERY`.
+static NUDGE: AtomicBool = AtomicBool::new(false);
+/// How often the mode thread looks whether it was nudged.
+const NUDGE_EVERY: Duration = Duration::from_millis(40);
 /// A switch is under way (`taskbar_ime_toggle`): a second click waits for none, it is dropped.
 static TOGGLING: AtomicBool = AtomicBool::new(false);
 /// When the last switch began.
@@ -206,7 +212,8 @@ fn method(front_lang: u32) -> Option<String> {
 }
 
 /// The foreground window's keyboard layout as Windows' indicator writes it: "ITA" over "IT"; None where Windows shows no
-/// indicator (`shown`), or when the layout has no locale.
+/// indicator (`shown`), or when the layout has no locale. Without the input mode, which only the mode thread reads (`poll`): it
+/// asks another app's IME window and may wait for it, which neither the main thread (the WebView's) nor the bar's thread may.
 pub(crate) fn current() -> Option<InputLang> {
     let tid = unsafe { GetWindowThreadProcessId(GetForegroundWindow(), None) };
     // The low word is the language id, which is the locale id with the default sort.
@@ -225,7 +232,7 @@ pub(crate) fn current() -> Option<InputLang> {
     let method = method(langid);
     let glyph = glyph(langid, method.as_deref()).map(str::to_owned);
     let layouts = unsafe { GetKeyboardLayoutList(None) };
-    Some(InputLang { method, glyph, indicator: layouts >= 2, mode: mode(langid), ..lang })
+    Some(InputLang { method, glyph, indicator: layouts >= 2, mode: None, ..lang })
 }
 
 /// The language id of the window in front.
@@ -239,12 +246,22 @@ fn front_langid() -> u32 {
 /// new one is sent.
 pub(super) fn begin(app: AppHandle) {
     let run = RUN.fetch_add(1, Ordering::SeqCst) + 1;
-    std::thread::spawn(move || {
+    // Builder, not spawn: a thread Windows will not start is no reason to end the app (no mode icon then, nothing else).
+    let _ = std::thread::Builder::new().name("crest-ime-mode".into()).spawn(move || {
+        let mut since = Instant::now();
         while RUN.load(Ordering::SeqCst) == run {
-            std::thread::sleep(MODE_EVERY);
-            poll(&app);
+            std::thread::sleep(NUDGE_EVERY);
+            if NUDGE.swap(false, Ordering::SeqCst) || since.elapsed() >= MODE_EVERY {
+                since = Instant::now();
+                poll(&app);
+            }
         }
     });
+}
+
+/// The mode thread reads the mode at once (a new language, the page's first read).
+fn nudge() {
+    NUDGE.store(true, Ordering::SeqCst);
 }
 
 /// The bar's thread ended: the mode thread ends too.
@@ -333,22 +350,38 @@ fn toggle() {
 /// The input language for the bar's page as it starts; it follows `taskbar://input` after.
 #[tauri::command]
 pub fn taskbar_input() -> Option<InputLang> {
-    let now = current();
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = now.clone();
+    let now = {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        let now = carried(current(), last.as_ref());
+        *last = now.clone();
+        now
+    };
+    nudge();
     now
+}
+
+/// A new reading of the language with the mode icon of the last one kept while the language is the same, until the mode thread
+/// reads it again (`nudge`): the icon does not blink out for a moment each time the front changes.
+fn carried(now: Option<InputLang>, last: Option<&InputLang>) -> Option<InputLang> {
+    now.map(|n| match last {
+        Some(l) if l.lang == n.lang && l.region == n.region => InputLang { mode: l.mode.clone(), ..n },
+        _ => n,
+    })
 }
 
 /// The front or the layout changed (tasks.rs): the primary bar hears the input language when it is another. Only the primary
 /// bar draws it, as Windows draws it by the main taskbar's tray.
 pub(super) fn changed(app: &AppHandle) {
-    let now = current();
+    let read = current();
     let send = {
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        let now = carried(read, last.as_ref());
         (*last != now).then(|| {
             *last = now.clone();
             now
         })
     };
+    nudge();
     if let Some(now) = send {
         let _ = app.emit_to(bar::LABEL, "taskbar://input", now);
     }
@@ -421,6 +454,17 @@ mod tests {
         assert!(may_toggle(false, Some(t0), t0 + TOGGLE_GAP));
         // A clock that went back is no reason to switch twice.
         assert!(!may_toggle(false, Some(t0 + Duration::from_secs(1)), t0));
+    }
+
+    #[test]
+    fn the_mode_icon_stays_while_the_language_does() {
+        let with = |lang: &str, mode: Option<&str>| InputLang { mode: mode.map(str::to_owned), ..label(lang, "jp") };
+        // Same language: the last mode stays until the mode thread reads it again.
+        assert_eq!(carried(Some(with("jpn", None)), Some(&with("jpn", Some("あ")))), Some(with("jpn", Some("あ"))));
+        // Another language: no mode until it is read.
+        assert_eq!(carried(Some(with("kor", None)), Some(&with("jpn", Some("あ")))), Some(with("kor", None)));
+        assert_eq!(carried(None, Some(&with("jpn", Some("あ")))), None);
+        assert_eq!(carried(Some(with("jpn", None)), None), Some(with("jpn", None)));
     }
 
     #[test]
