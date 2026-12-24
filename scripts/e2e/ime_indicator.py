@@ -256,10 +256,26 @@ def indicator(bar):
         return None
 
 
-COUNT_CLICKS = """(() => {
-  if (!window.__imeClicks) {
+PROBE = """(() => {
+  if (window.__probe === undefined) {
+    window.__probe = [];
     window.__imeClicks = 0;
-    document.addEventListener('click', (e) => { if (e.target instanceof Element && e.target.closest('[data-ime-mode]')) window.__imeClicks++; }, true);
+    const d = (e) => {
+      const el = e.target instanceof Element ? e.target : null;
+      return { t: e.type, ms: Math.round(performance.now()), on: el ? (el.tagName + '.' + String(el.className).slice(0, 40)) : String(e.target),
+               mode: !!(el && el.closest('[data-ime-mode]')), button: el && el.closest('button') ? (el.closest('button').getAttribute('aria-label') || '').slice(0, 40) : null,
+               detail: e.detail, x: e.clientX, y: e.clientY, prevented: e.defaultPrevented };
+    };
+    for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'pointercancel', 'lostpointercapture']) {
+      document.addEventListener(t, (e) => { window.__probe.push(d(e)); if (t === 'click' && e.target instanceof Element && e.target.closest('[data-ime-mode]')) window.__imeClicks++; }, true);
+    }
+    window.addEventListener('blur', () => window.__probe.push({ t: 'window blur', ms: Math.round(performance.now()) }));
+    window.addEventListener('focus', () => window.__probe.push({ t: 'window focus', ms: Math.round(performance.now()) }));
+    try {
+      const ti = window.__TAURI_INTERNALS__;
+      const inv = ti.invoke.bind(ti);
+      ti.invoke = (cmd, ...rest) => { window.__probe.push({ t: 'invoke', cmd, ms: Math.round(performance.now()) }); return inv(cmd, ...rest); };
+    } catch (e) { window.__probe.push({ t: 'no invoke wrap', err: String(e) }); }
   }
   return window.__imeClicks;
 })()"""
@@ -268,9 +284,26 @@ COUNT_CLICKS = """(() => {
 def page_clicks(bar):
     """How many clicks the bar's page has seen on the mode icon: whether a click reached it, not something behind the bar."""
     try:
-        return int(bar.eval(COUNT_CLICKS))
+        return int(bar.eval(PROBE))
     except Exception:
         return -1
+
+
+def page_events(bar):
+    """What the bar's page saw since the last look: pointer and mouse events with their targets, the commands it sent."""
+    try:
+        return bar.eval("JSON.stringify((window.__probe || []).splice(0))")
+    except Exception as e:
+        return f"unread: {e}"
+
+
+def at_point(bar, ind):
+    """The element under the click point, as the page sees it."""
+    try:
+        return bar.eval(f"""(() => {{ const el = document.elementFromPoint({ind['x']}, {ind['y']});
+          return el ? el.tagName + '.' + String(el.className).slice(0, 60) + (el.closest('[data-ime-mode]') ? ' [mode]' : '') : null; }})()""")
+    except Exception as e:
+        return f"unread: {e}"
 
 
 def wait_mode(bar, want, wait=2.0):
@@ -440,7 +473,9 @@ def main():
             continue
         shot(ind, f"indicator-{lang}-before")
         x, y = screen_point(ind)
-        say(f"[{lang}] clicking at {x:.0f},{y:.0f}")
+        say(f"[{lang}] clicking at {x:.0f},{y:.0f}; under it in the page: {at_point(bar, ind)}")
+        page_clicks(bar)
+        page_events(bar)
 
         state = ime_state(hwnd)
         check(state is not None, f"[{lang}] Notepad's IME answers ({state})")
@@ -467,6 +502,8 @@ def main():
                 time.sleep(0.1)
                 seen.append(front_name() if proc_alive(crest) else "CREST GONE")
             say(f"[{lang}] slow click {i + 1}: front before and every 100 ms after: {seen}")
+            if i < 3:
+                say(f"[{lang}] slow click {i + 1}: the page saw {page_events(bar)}")
             check(page_clicks(bar) == counted + 1, f"[{lang}] slow click {i + 1}: the click reached the mode icon on the bar's page")
             after = ime_state(hwnd)
             shown = wait_mode(bar, expected_mode(lang, after) if after else None)
