@@ -25,6 +25,8 @@ from PIL import ImageGrab
 EXE, OUT = sys.argv[1], sys.argv[2]
 os.makedirs(OUT, exist_ok=True)
 LOG = open(os.path.join(OUT, "e2e.log"), "w", encoding="utf-8")
+# The runner's console is cp1252, which has no あ or 가.
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 PORT = 9222
 FAILURES = []
 MAIN_END = {}
@@ -496,7 +498,7 @@ def main():
                 break
             before = ime_state(hwnd)
             seen = [front_name()]
-            counted = page_clicks(bar)
+            counted = crest_toggles()
             click(x, y)
             for _ in range(6):
                 time.sleep(0.1)
@@ -504,7 +506,7 @@ def main():
             say(f"[{lang}] slow click {i + 1}: front before and every 100 ms after: {seen}")
             if i < 3:
                 say(f"[{lang}] slow click {i + 1}: the page saw {page_events(bar)}")
-            check(page_clicks(bar) == counted + 1, f"[{lang}] slow click {i + 1}: the bar's page asked Crest to switch the input mode")
+            check(crest_toggles() == counted + 1, f"[{lang}] slow click {i + 1}: Crest got one switch from the bar's page")
             after = ime_state(hwnd)
             shown = wait_mode(bar, expected_mode(lang, after) if after else None)
             check(foreground_pid() == notepad.pid, f"[{lang}] slow click {i + 1}: Notepad keeps the keyboard")
@@ -639,6 +641,11 @@ def reproduce_old_trigger(crest, empty):
 
 def read_err():
     return open(os.path.join(OUT, "crest-stderr.txt"), encoding="utf-8", errors="replace").read()
+
+
+def crest_toggles():
+    """How many switches Crest has taken from the bar's page, by its own record (taskbar/trace.rs, on in this test)."""
+    return read_err().count("note taskbar_ime_toggle")
 
 
 if __name__ == "__main__":

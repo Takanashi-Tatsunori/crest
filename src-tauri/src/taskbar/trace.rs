@@ -2,7 +2,7 @@
 //! environment, off (and nothing hooked) otherwise. The last `KEEP` entries are printed when Crest panics, so a crash in the
 //! middle of tao's repaint shows which message started it: each sent message (`WH_CALLWNDPROC`, with whether another thread
 //! sent it, `InSendMessageEx`, and how deep in other window procedures it came), each message taken from the queue
-//! (`WH_GETMESSAGE`), and the steps of a click on the input mode icon (`note`).
+//! (`WH_GETMESSAGE`), and the steps of a click on the input mode icon (`note`, which is also printed at once).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -47,6 +47,8 @@ pub(crate) fn install() {
 pub(crate) fn note(what: &str) {
     if ON.load(Ordering::Relaxed) {
         let tid = unsafe { GetCurrentThreadId() };
+        // Printed at once too, so the test can count Crest's own steps while it runs.
+        eprintln!("crest trace: tid {tid} note {what}");
         push(format!("tid {tid} note {what}"));
     }
 }
