@@ -208,8 +208,16 @@ MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x2, 0x4
 
 
 def click(x, y):
-    user32.SetCursorPos(int(x), int(y))
-    time.sleep(0.02)
+    """A click as a hand makes it: the pointer comes to rest on the spot first. Crest's windows let clicks through where no
+    button is under the pointer, and find out where it is by looking every 16 to 50 ms (hit_test.rs): a pointer that jumps
+    onto a button and clicks at once can click what is behind the bar."""
+    pt = W.POINT()
+    user32.GetCursorPos(ctypes.byref(pt))
+    if (pt.x, pt.y) != (int(x), int(y)):
+        user32.SetCursorPos(int(x), int(y))
+        time.sleep(0.3)
+    else:
+        time.sleep(0.02)
     user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
     user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
 
@@ -246,6 +254,23 @@ def indicator(bar):
     except Exception as e:
         say("indicator read failed:", e)
         return None
+
+
+COUNT_CLICKS = """(() => {
+  if (!window.__imeClicks) {
+    window.__imeClicks = 0;
+    document.addEventListener('click', (e) => { if (e.target instanceof Element && e.target.closest('[data-ime-mode]')) window.__imeClicks++; }, true);
+  }
+  return window.__imeClicks;
+})()"""
+
+
+def page_clicks(bar):
+    """How many clicks the bar's page has seen on the mode icon: whether a click reached it, not something behind the bar."""
+    try:
+        return int(bar.eval(COUNT_CLICKS))
+    except Exception:
+        return -1
 
 
 def wait_mode(bar, want, wait=2.0):
@@ -420,6 +445,15 @@ def main():
         state = ime_state(hwnd)
         check(state is not None, f"[{lang}] Notepad's IME answers ({state})")
         check(wait_mode(bar, expected_mode(lang, state)) == expected_mode(lang, state), f"[{lang}] indicator matches the IME before any click")
+        want_lang = {"ja": "JPN", "ko": "KOR"}[lang]
+        end = time.time() + 3.0
+        label = ""
+        while time.time() < end:
+            label = (indicator(bar) or {}).get("label") or ""
+            if want_lang in label:
+                break
+            time.sleep(0.2)
+        check(want_lang in label, f"[{lang}] the bar shows the language in front ({label!r})")
 
         # Slow clicks: each one switches, and the bar follows the IME.
         for i in range(8):
@@ -427,11 +461,13 @@ def main():
                 break
             before = ime_state(hwnd)
             seen = [front_name()]
+            counted = page_clicks(bar)
             click(x, y)
             for _ in range(6):
                 time.sleep(0.1)
                 seen.append(front_name() if proc_alive(crest) else "CREST GONE")
             say(f"[{lang}] slow click {i + 1}: front before and every 100 ms after: {seen}")
+            check(page_clicks(bar) == counted + 1, f"[{lang}] slow click {i + 1}: the click reached the mode icon on the bar's page")
             after = ime_state(hwnd)
             shown = wait_mode(bar, expected_mode(lang, after) if after else None)
             check(foreground_pid() == notepad.pid, f"[{lang}] slow click {i + 1}: Notepad keeps the keyboard")

@@ -7,7 +7,7 @@
 //! another app, so they are only done on threads of their own: never on the main thread, which runs the WebViews, nor on the
 //! bar's thread, which keeps the shell hook.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -66,6 +66,8 @@ static RUN: AtomicU64 = AtomicU64::new(0);
 const TOGGLE_GAP: Duration = Duration::from_millis(350);
 /// How long after a switch the mode is read again, for the bar to show the new one.
 const TOGGLE_SETTLE: Duration = Duration::from_millis(120);
+/// The language id the bar was last told of (`changed`), which the mode thread compares with the one in front (`poll`).
+static SEEN_LANG: AtomicU32 = AtomicU32::new(0);
 /// Set to have the mode thread read the mode at its next look (`NUDGE_EVERY`), not after the rest of `MODE_EVERY`.
 static NUDGE: AtomicBool = AtomicBool::new(false);
 /// How often the mode thread looks whether it was nudged.
@@ -292,6 +294,10 @@ pub(super) fn end() {
 fn poll(app: &AppHandle) {
     let has_mode = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|l| l.mode.is_some());
     let langid = front_langid();
+    // Another language than the bar was last told (`changed`): the bar's thread reads it again, once per change.
+    if SEEN_LANG.swap(langid, Ordering::SeqCst) != langid {
+        super::language();
+    }
     if !has_mode && !cjk(langid) {
         return;
     }
@@ -384,6 +390,7 @@ fn give_back(w: HWND) {
 pub fn taskbar_input() -> Option<InputLang> {
     let now = {
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        SEEN_LANG.store(front_langid(), Ordering::SeqCst);
         let now = carried(current(), last.as_ref());
         *last = now.clone();
         now
@@ -404,6 +411,7 @@ fn carried(now: Option<InputLang>, last: Option<&InputLang>) -> Option<InputLang
 /// The front or the layout changed (tasks.rs): the primary bar hears the input language when it is another. Only the primary
 /// bar draws it, as Windows draws it by the main taskbar's tray.
 pub(super) fn changed(app: &AppHandle) {
+    SEEN_LANG.store(front_langid(), Ordering::SeqCst);
     let read = current();
     let send = {
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());

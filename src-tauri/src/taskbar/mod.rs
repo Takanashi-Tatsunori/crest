@@ -85,6 +85,8 @@ const REAPPBAR: u32 = WM_APP + 3;
 const REORDER: u32 = WM_APP + 5;
 /// Posted by `start_changed`: Start showed or hid, so the bars stepped aside for SearchHost's panel come back or go (search.rs `retell`).
 const START_CHANGED: u32 = WM_APP + 6;
+/// Posted by `language`: the input language in front is read again (tasks.rs `language_changed`).
+const LANGUAGE: u32 = WM_APP + 8;
 /// Auto-hide a hide could not set is tried again this often while it is still to do (`try_autohide`).
 const AUTOHIDE_TIMER: usize = 3;
 const AUTOHIDE_MS: u32 = 5000;
@@ -173,6 +175,12 @@ pub(crate) fn autohide_missed() {
 /// Start showed or hid (start.rs, on a COM thread): the taskbar thread tells the bars again whether they step aside.
 pub(crate) fn start_changed() {
     post_to_thread(START_CHANGED, 0);
+}
+
+/// The mode thread (input.rs) saw another language in front than the bar was last told: it is read again on this thread, which
+/// has COM for the input method's name. Windows' own HSHELL_LANGUAGE can come before the app's new layout reads back.
+pub(super) fn language() {
+    post_to_thread(LANGUAGE, 0);
 }
 
 fn post_to_thread(msg: u32, wparam: usize) {
@@ -354,6 +362,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
     if msg == RELIST {
         tasks::arm();
+        return LRESULT(0);
+    }
+    if msg == LANGUAGE {
+        tasks::language_changed();
         return LRESULT(0);
     }
     if msg == REORDER {

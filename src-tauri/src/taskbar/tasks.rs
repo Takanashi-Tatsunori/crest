@@ -469,7 +469,7 @@ pub(super) fn on_shell(code: u32, hwnd: isize) {
 }
 
 /// The bar's input language is read again (input.rs). Not while `on_timer` holds the list: the next event reads it.
-fn language_changed() {
+pub(super) fn language_changed() {
     if let Some(app) = TRACK.with_borrow(|t| t.as_ref().map(|t| t.app.clone())) {
         input::changed(&app);
     }
