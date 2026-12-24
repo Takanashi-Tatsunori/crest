@@ -340,7 +340,7 @@ pub fn taskbar_ime_toggle(app: AppHandle) {
     }
     let spawned = std::thread::Builder::new().name("crest-ime-toggle".into()).spawn(move || {
         if let Some(w) = toggle() {
-            give_back(w);
+            give_back(&app, w);
         }
         std::thread::sleep(TOGGLE_SETTLE);
         poll(&app);
@@ -375,14 +375,22 @@ fn toggle() -> Option<HWND> {
 }
 
 /// After a switch, the keyboard goes back to the app switched, as after a click on Windows' own icon, so typing goes on there:
-/// only while one of Crest's windows still has it (the click took it), never from an app the user went to meanwhile.
-fn give_back(w: HWND) {
-    let mut pid = 0u32;
-    let front = unsafe { GetForegroundWindow() };
-    let ours = !front.is_invalid() && unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) } != 0 && pid == std::process::id();
-    if ours && unsafe { IsWindow(Some(w)) }.as_bool() {
-        let _ = unsafe { SetForegroundWindow(w) };
-    }
+/// only while one of Crest's windows still has it (the click took it), never from an app the user went to meanwhile. Done on
+/// the main thread, inside tao's event handler: from this thread, the change of front reached Crest's windows as messages sent
+/// from another thread, which Windows' IME code answered with a message loop of its own in the middle of tao's repaint, and tao
+/// aborted the app (end-to-end test run 11, call stack through DefWindowProcW and msctf into the flush_paint_messages assertion).
+/// Inside the handler tao holds back such a repaint instead.
+fn give_back(app: &AppHandle, w: HWND) {
+    let w = w.0 as isize;
+    let _ = app.run_on_main_thread(move || {
+        let w = HWND(w as _);
+        let mut pid = 0u32;
+        let front = unsafe { GetForegroundWindow() };
+        let tid = if front.is_invalid() { 0 } else { unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) } };
+        if tid != 0 && pid == std::process::id() && unsafe { IsWindow(Some(w)) }.as_bool() {
+            let _ = unsafe { SetForegroundWindow(w) };
+        }
+    });
 }
 
 /// The input language for the bar's page as it starts; it follows `taskbar://input` after.

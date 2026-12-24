@@ -14,6 +14,14 @@ jobs:
   ime-indicator:
     runs-on: windows-latest
     timeout-minutes: 60
+    # A quicker build than the release one people install (Cargo.toml: one codegen unit and full LTO, about 9 of its 13 minutes
+    # here): the same code, compiled in parts and not linked as one, with symbols, so a panic prints where it came from. Set for
+    # the whole job, so the Rust cache's key follows these settings and a cache from other settings is not restored.
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_STRIP: none
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -29,17 +37,13 @@ jobs:
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
-          key: e2e
+          key: e2e-quick
           cache-on-failure: true
       - run: npm ci
       # The same code as the build, release profile included; only its WebViews also open DevTools on a local port, so the test
       # can read the page (the user's build never has this). WebView2 takes the app's own arguments over the environment's.
       - name: Build Crest for the test
         shell: pwsh
-        # Symbols kept in this copy only, so a panic prints where it came from.
-        env:
-          CARGO_PROFILE_RELEASE_STRIP: none
-          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
         run: |
           $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
           foreach ($w in $conf.app.windows) { $w.additionalBrowserArgs = "$($w.additionalBrowserArgs) --remote-debugging-port=9222" }
