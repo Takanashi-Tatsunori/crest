@@ -521,11 +521,17 @@ def main():
         # A control for the typing check at the end: before any click, with the IME off, a plain key reaches Notepad's text and
         # can be read back. If this fails, the check at the end says nothing about Crest.
         edit = edit_child(hwnd)
+        st = ime_state(hwnd)
         clear_text(edit)
         type_keys([0x42])
         time.sleep(0.5)
         say(f"[{lang}] typing control: Notepad's text window {edit}, foreground {front_name()}, focus {focus_class(hwnd)}")
-        check(text_of(edit) == "b", f"[{lang}] control: a key typed before any click reaches Notepad ({text_of(edit)!r})")
+        # The B key gives b with the input method off, ㅠ in Korean's Hangul mode (2-set); the mode is the one the run left it in.
+        want = {"A": "b", "가": "ㅠ"}.get(expected_mode(lang, st) if st else None)
+        if want:
+            check(text_of(edit) == want, f"[{lang}] control: a key typed before any click reaches Notepad ({text_of(edit)!r}, mode {expected_mode(lang, st)})")
+        else:
+            say(f"[{lang}] typing control skipped: the IME is in {st}, where B starts a composition")
 
         for i in range(8):
             if not proc_alive(crest):
