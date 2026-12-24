@@ -102,3 +102,7 @@ jobs:
         run: |
           cargo test --lib --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { exit 1 }
+
+  # The built app on a Windows desktop: the taskbar's input indicator clicked with the real mouse (e2e.yml), beside the build.
+  e2e:
+    uses: ./.github/workflows/e2e.yml
