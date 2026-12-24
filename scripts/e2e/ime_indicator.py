@@ -309,7 +309,7 @@ SEED = """(() => {
 # ---- the run ----
 
 def start_crest():
-    env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORT}")
+    env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORT}", RUST_BACKTRACE="1")
     err = open(os.path.join(OUT, "crest-stderr.txt"), "ab")
     return subprocess.Popen([EXE], env=env, stdout=err, stderr=err)
 
@@ -368,7 +368,27 @@ def main():
     if not check(bar is not None, "the bar's page is up"):
         return crest
 
+    # A control first: clicks on an empty part of the bar, away from every button, so a crash there is not the indicator's.
+    empty = bar.eval("""(() => {
+      for (const f of [0.08, 0.15, 0.25, 0.35, 0.45]) {
+        const x = innerWidth * f, y = innerHeight / 2, el = document.elementFromPoint(x, y);
+        if (el && !el.closest('button,[role=button],a,input')) return JSON.stringify({ x: screenX + x * devicePixelRatio, y: screenY + y * devicePixelRatio, el: el.tagName + '.' + el.className });
+      }
+      return null;
+    })()""")
+    say("empty spot on the bar:", empty)
+    if empty:
+        e = json.loads(empty)
+        for i in range(3):
+            click(e["x"], e["y"])
+            time.sleep(1.0)
+            check(proc_alive(crest), f"control: click {i + 1} on an empty part of the bar, Crest still runs")
+    if not proc_alive(crest):
+        return crest
+
     for lang in ("ja", "ko"):
+        if not proc_alive(crest):
+            break
         # Notepad in front with this language: a real click in its text, as a user would.
         r = W.RECT()
         user32.GetWindowRect(hwnd, ctypes.byref(r))
@@ -397,6 +417,8 @@ def main():
 
         # Slow clicks: each one switches, and the bar follows the IME.
         for i in range(8):
+            if not proc_alive(crest):
+                break
             before = ime_state(hwnd)
             click(x, y)
             time.sleep(0.6)
@@ -468,7 +490,7 @@ if __name__ == "__main__":
         check(proc_alive(crest), "Crest still runs at the end")
         crest.kill()
     err = open(os.path.join(OUT, "crest-stderr.txt"), encoding="utf-8", errors="replace").read()
-    say("crest output (last 3000):\n" + err[-3000:])
+    say("crest output (last 15000):\n" + err[-15000:])
     check("panicked" not in err, "Crest printed no panic")
     say(f"{len(FAILURES)} failure(s)")
     for f in FAILURES:
