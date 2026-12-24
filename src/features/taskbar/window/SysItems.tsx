@@ -5,10 +5,9 @@ import { fade, pulse, springs } from "../../../design/motion";
 import { t } from "../../../i18n";
 import { systemDark } from "../../../notch/glass/media";
 import { systemControls, taskbar, type Hotspot } from "../../../platform/services";
-import { settings } from "../../../settings/store";
 import { privacy } from "../../privacy/store";
 import { inputLang, startInput } from "../input";
-import { methodShort, privacyParts, widgetScale, widgetWidth } from "../widgets";
+import { imeClickCounts, imeFont, methodShort, privacyParts, widgetWidth } from "../widgets";
 import { recycleName, type SysId } from "../model";
 import { barShown, recycleBin } from "../store";
 import { HOTSPOT_EVERY, HOVER_GAP, deskIconsName, deskIconsNote, ejectName, hotspotName, hotspotNote, hotspotOpens } from "../toggles";
@@ -44,9 +43,6 @@ const PRIVACY = {
   camera: { icon: VideoCamera, name: "Kamera wird verwendet", page: "camera" },
   location: { icon: MapPin, name: "Standort wird verwendet", page: "location" },
 } as const;
-
-/** Two compact lines in the bar's height: caption type keeps stacked all-caps codes balanced beside the clock. */
-const LINE = "block whitespace-nowrap text-center text-caption leading-[13px] font-medium text-label";
 
 /**
  * One of Windows' buttons. Search, Task view, Windows widgets, the On-Screen Keyboard, the notification centre and Recently opened
@@ -165,54 +161,86 @@ export function SearchBoxFace({ k }: { k: number }) {
  * The input language, as Windows 11 draws it by the tray (taskbar/input.rs): the language indicator, "ITA" over "IT", only while
  * Windows has two or more keyboard layouts, with the one glyph Windows draws for an input method in its place (Ⓙ, 한, 拼, ㄅ; other
  * input methods keep the language over the method's short name, "ZHO" over "微信": Microsoft Pinyin, WeChat Input, Rime and Sogou
- * share one layout, #99); and beside it the input mode icon of a Chinese, Japanese or Korean input method (あ / カ / Ａ / _ｶ / _A /
- * A, 가 / A, 中 / 英), with Japanese alone only that icon, as Windows. Both follow the window in front. A click on the indicator
- * opens Windows' switcher, as Win+Space; a click on the mode icon switches the input method, as a click on Windows' own (あ ⇄ A).
+ * share one layout, #99); and before it the input mode icon of a Chinese, Japanese or Korean input method (あ / カ / Ａ / _ｶ / _A /
+ * A, 가 / A, 中 / 英), with Japanese alone only that icon, as Windows: あ Ⓙ, 가 한, thin, in the language's own Windows UI font. Both follow the window in front. A click on the indicator
+ * opens Windows' switcher, as Win+Space; a click on the mode icon switches the input method, as a click on Windows' own (あ ⇄ A),
+ * once for clicks close together (imeClickCounts; Rust drops them too).
  */
 function InputButton({ item, dragged }: { item: Omit<ItemProps, "onClick" | "children">; dragged: (e: { detail: number }) => boolean }) {
   useEffect(() => startInput(), []);
   const lang = inputLang.use();
-  const { taskbar: bar } = settings.use();
   if (!lang || (!lang.indicator && !lang.mode)) return null;
-  const k = widgetScale(bar.height, bar.iconSize, bar.widgetSize);
   const named = lang.method ? t("Eingabesprache: {lang}, {method}", { lang: lang.lang, method: lang.method }) : t("Eingabesprache: {lang}", { lang: lang.lang });
   const name = lang.mode ? `${named}, ${t("Eingabemodus: {mode}", { mode: lang.mode })}` : named;
   const both = lang.indicator && lang.mode !== null;
-  // A mode icon alone is one glyph, as wide as an icon; beside the indicator it takes room of its own.
-  const modeWidth = Math.round(item.size * 0.75);
+  const font = imeFont(lang.lang, lang.region);
+  // Windows' tray glyphs: 16 px beside 24 px app icons, thin, in the language's own UI font; each of the two in a cell of its own.
+  const glyph = Math.round((item.size * 2) / 3);
+  const cell = Math.round(item.size * 1.25);
   return (
     <Item
       {...item}
       name={name}
       {...((lang.method || lang.mode) && { hoverLabel: name })}
       magnify={undefined}
-      {...(both && { width: item.size + 16 + modeWidth })}
+      {...(both && { width: cell * 2 })}
       onClick={(e) => {
         if (dragged(e)) return;
         holdBriefly();
-        // The mode icon's half (or the mode icon alone) switches the input method; the indicator opens Windows' switcher.
+        // The mode icon (or the mode icon alone) switches the input method; the indicator opens Windows' switcher.
         const onMode = !lang.indicator || (e.target instanceof Element && e.target.closest("[data-ime-mode]") !== null);
-        void (onMode ? taskbar.imeToggle() : taskbar.shell("input")).catch(() => {});
+        if (!onMode) return void taskbar.shell("input").catch(() => {});
+        const now = Date.now();
+        if (!imeClickCounts(lastImeClick, now)) return;
+        lastImeClick = now;
+        void taskbar.imeToggle().catch(() => {});
       }}
     >
-      <span aria-hidden className="flex items-center" style={{ zoom: k }}>
-        {lang.indicator && (
-          lang.glyph ? (
-            <span className="block whitespace-nowrap text-center text-body font-medium text-label">{lang.glyph}</span>
-          ) : (
-            <span className="block">
-              <span className={LINE}>{lang.lang}</span>
-              <span className={LINE}>{lang.method ? methodShort(lang.method) : lang.region}</span>
-            </span>
-          )
-        )}
+      <span aria-hidden lang={font.tag || undefined} className="flex items-center text-label" style={{ fontFamily: font.family, fontWeight: 400, fontSize: glyph, lineHeight: 1 }}>
+        {/* Windows' order: the mode icon first, then the language indicator (あ Ⓙ, 가 한). */}
         {lang.mode && (
-          <span data-ime-mode className="block whitespace-nowrap text-center text-body font-medium text-label" style={both ? { minWidth: modeWidth / k, marginInlineStart: 4 } : undefined}>
+          <span data-ime-mode className="flex items-center justify-center whitespace-nowrap" style={both ? { width: cell, height: item.size } : undefined}>
             {lang.mode}
+          </span>
+        )}
+        {lang.indicator && (
+          <span className="flex items-center justify-center" style={both ? { width: cell, height: item.size } : undefined}>
+            {lang.glyph === "Ⓙ" ? (
+              <CircledLetter letter="J" size={glyph} />
+            ) : lang.glyph ? (
+              <span className="whitespace-nowrap">{lang.glyph}</span>
+            ) : (
+              <span className="block" style={{ fontSize: Math.round(item.size * 0.46), lineHeight: `${Math.round(item.size * 0.55)}px` }}>
+                <span className="block whitespace-nowrap text-center">{lang.lang}</span>
+                <span className="block whitespace-nowrap text-center">{lang.method ? methodShort(lang.method) : lang.region}</span>
+              </span>
+            )}
           </span>
         )}
       </span>
     </Item>
+  );
+}
+
+/** When the input mode icon last switched the input method, in ms since the epoch (imeClickCounts). */
+let lastImeClick: number | null = null;
+
+/**
+ * A letter in a thin ring, as Windows draws Ⓙ for a Japanese input method: drawn, not taken from a font, so it is as crisp and as thin
+ * as Windows' at any size and scale, with a one pixel line.
+ */
+function CircledLetter({ letter, size }: { letter: string; size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1} strokeLinecap="round" aria-hidden>
+      <circle cx="8" cy="8" r="7.5" vectorEffect="non-scaling-stroke" />
+      {letter === "J" ? (
+        <path d="M9.5 4 V9.2 C9.5 10.9 8.6 11.6 7.4 11.6 C6.5 11.6 5.9 11.1 5.7 10.4" vectorEffect="non-scaling-stroke" />
+      ) : (
+        <text x="8" y="11.5" textAnchor="middle" fontSize="9" fill="currentColor" stroke="none">
+          {letter}
+        </text>
+      )}
+    </svg>
   );
 }
 

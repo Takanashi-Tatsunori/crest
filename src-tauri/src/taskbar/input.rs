@@ -5,9 +5,9 @@
 //! event outside the app that types, so while an input method is in front it is read every `MODE_EVERY` (`begin`) from the
 //! focused window's IME window (`WM_IME_CONTROL`), and sent only when it changed.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -22,7 +22,7 @@ use windows::Win32::UI::TextServices::{
     TF_PROFILETYPE_INPUTPROCESSOR,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, SendMessageTimeoutW, GUITHREADINFO, SMTO_ABORTIFHUNG, WM_IME_CONTROL,
+    GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, SendMessageTimeoutW, GUITHREADINFO, SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_IME_CONTROL,
 };
 
 use super::bar;
@@ -60,6 +60,14 @@ const LANG_JAPANESE: u32 = 0x11;
 const LANG_KOREAN: u32 = 0x12;
 /// Bumped by `begin` and `end`: a mode thread whose number is no longer this one ends.
 static RUN: AtomicU64 = AtomicU64::new(0);
+/// Clicks on the input mode icon closer together than this are one click: the input method has to settle before it is asked again.
+const TOGGLE_GAP: Duration = Duration::from_millis(350);
+/// How long after a switch the mode is read again, for the bar to show the new one.
+const TOGGLE_SETTLE: Duration = Duration::from_millis(120);
+/// A switch is under way (`taskbar_ime_toggle`): a second click waits for none, it is dropped.
+static TOGGLING: AtomicBool = AtomicBool::new(false);
+/// When the last switch began.
+static TOGGLED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// The last one the bar has: sent by `changed`, or read by the page itself (`taskbar_input`).
 static LAST: Mutex<Option<InputLang>> = Mutex::new(None);
@@ -120,31 +128,36 @@ fn mode_glyph(langid: u32, open: bool, conversion: u32) -> Option<&'static str> 
 }
 
 /// The IME window of the window that has the keyboard in front (the front window's when its thread names none), which answers
-/// `WM_IME_CONTROL` for that thread's input context. None without one.
-fn ime_window() -> Option<HWND> {
+/// `WM_IME_CONTROL` for that thread's input context, and whether that window is Crest's own. None without one.
+fn ime_window() -> Option<(HWND, bool)> {
     unsafe {
         let front = GetForegroundWindow();
         if front.is_invalid() {
             return None;
         }
-        let tid = GetWindowThreadProcessId(front, None);
+        let mut pid = 0u32;
+        let tid = GetWindowThreadProcessId(front, Some(&mut pid));
+        if tid == 0 {
+            return None;
+        }
         let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
         let focus = if GetGUIThreadInfo(tid, &mut info).is_ok() && !info.hwndFocus.is_invalid() { info.hwndFocus } else { front };
         let ime = ImmGetDefaultIMEWnd(focus);
-        (!ime.is_invalid()).then_some(ime)
+        (!ime.is_invalid()).then_some((ime, pid == std::process::id()))
     }
 }
 
 /// One `WM_IME_CONTROL` request to `ime`; None when the app does not answer in time.
 fn ime_control(ime: HWND, request: usize, value: isize) -> Option<isize> {
     let mut result = 0usize;
-    let ok = unsafe { SendMessageTimeoutW(ime, WM_IME_CONTROL, WPARAM(request), LPARAM(value), SMTO_ABORTIFHUNG, MODE_WAIT_MS, Some(&mut result)) };
+    // SMTO_BLOCK: this thread answers no other message while it waits, so nothing comes back into it half way.
+    let ok = unsafe { SendMessageTimeoutW(ime, WM_IME_CONTROL, WPARAM(request), LPARAM(value), SMTO_BLOCK | SMTO_ABORTIFHUNG, MODE_WAIT_MS, Some(&mut result)) };
     (ok.0 != 0).then_some(result as isize)
 }
 
 /// The open status and conversion mode of the input method in front.
 fn ime_state() -> Option<(bool, u32)> {
-    let ime = ime_window()?;
+    let (ime, _) = ime_window()?;
     let open = ime_control(ime, IMC_GETOPENSTATUS, 0)? != 0;
     let conversion = ime_control(ime, IMC_GETCONVERSIONMODE, 0)? as u32;
     Some((open, conversion))
@@ -247,32 +260,74 @@ fn poll(app: &AppHandle) {
         return;
     }
     let now = mode(langid);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(l) = last.as_mut() {
-        if l.mode != now {
-            l.mode = now;
-            let _ = app.emit_to(bar::LABEL, "taskbar://input", last.clone());
+    // The lock is let go before the bar hears it, so no other reader waits on the page.
+    let send = {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        match last.as_mut() {
+            Some(l) if l.mode != now => {
+                l.mode = now;
+                Some(l.clone())
+            }
+            _ => None,
         }
+    };
+    if let Some(l) = send {
+        let _ = app.emit_to(bar::LABEL, "taskbar://input", Some(l));
     }
 }
 
-/// A click on the input mode icon (`toggled`): the input method in front switches, and the bar hears the new mode at once.
+/// Whether a click at `now` may switch: none under way, and the last began `TOGGLE_GAP` or more before.
+fn may_toggle(busy: bool, last: Option<Instant>, now: Instant) -> bool {
+    !busy && last.is_none_or(|at| now.saturating_duration_since(at) >= TOGGLE_GAP)
+}
+
+/// A click on the input mode icon (`toggled`): the input method in front switches, and the bar reads the new mode a moment
+/// after. The work is done on a thread of its own, never on the main thread, which runs the WebView: asking another app's IME
+/// window waits for that app, and the main thread must not answer messages half way through a command. A click while one is
+/// under way, or within `TOGGLE_GAP` of the last, does nothing; one that cannot read the input method changes nothing.
 #[tauri::command]
-pub fn taskbar_ime_toggle(app: AppHandle) -> Result<(), String> {
+pub fn taskbar_ime_toggle(app: AppHandle) {
+    {
+        let mut at = TOGGLED_AT.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        if !may_toggle(TOGGLING.load(Ordering::SeqCst), *at, now) {
+            return;
+        }
+        *at = Some(now);
+        TOGGLING.store(true, Ordering::SeqCst);
+    }
+    let spawned = std::thread::Builder::new().name("crest-ime-toggle".into()).spawn(move || {
+        toggle();
+        std::thread::sleep(TOGGLE_SETTLE);
+        poll(&app);
+        TOGGLING.store(false, Ordering::SeqCst);
+    });
+    if spawned.is_err() {
+        TOGGLING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The switch itself: the open status and conversion mode read, and only what `toggled` names written. Nothing is written
+/// unless both reads answered, so a busy or missing input method is left as it was.
+fn toggle() {
     let langid = front_langid();
-    let ime = ime_window().ok_or("none")?;
-    let open = ime_control(ime, IMC_GETOPENSTATUS, 0).ok_or("busy")? != 0;
-    let conversion = ime_control(ime, IMC_GETCONVERSIONMODE, 0).ok_or("busy")? as u32;
-    let (set_open, set_conversion) = toggled(langid, open, conversion);
+    if !cjk(langid) {
+        return;
+    }
+    // Crest's own window in front (settings, the notch): its IME window answers on Crest's main thread, which runs the WebView
+    // and is not to be switched from under it.
+    let Some((ime, false)) = ime_window() else { return };
+    let Some(open) = ime_control(ime, IMC_GETOPENSTATUS, 0) else { return };
+    let Some(conversion) = ime_control(ime, IMC_GETCONVERSIONMODE, 0) else { return };
+    let (set_open, set_conversion) = toggled(langid, open != 0, conversion as u32);
     if let Some(o) = set_open {
-        ime_control(ime, IMC_SETOPENSTATUS, o as isize).ok_or("busy")?;
+        if ime_control(ime, IMC_SETOPENSTATUS, o as isize).is_none() {
+            return;
+        }
     }
     if let Some(c) = set_conversion {
-        ime_control(ime, IMC_SETCONVERSIONMODE, c as isize).ok_or("busy")?;
+        let _ = ime_control(ime, IMC_SETCONVERSIONMODE, c as isize);
     }
-    // The language too: a click that toggles a Korean or Chinese method may change nothing else, and LAST must hold a mode.
-    changed(&app);
-    Ok(())
 }
 
 /// The input language for the bar's page as it starts; it follows `taskbar://input` after.
@@ -287,9 +342,14 @@ pub fn taskbar_input() -> Option<InputLang> {
 /// bar draws it, as Windows draws it by the main taskbar's tray.
 pub(super) fn changed(app: &AppHandle) {
     let now = current();
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if *last != now {
-        *last = now.clone();
+    let send = {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        (*last != now).then(|| {
+            *last = now.clone();
+            now
+        })
+    };
+    if let Some(now) = send {
         let _ = app.emit_to(bar::LABEL, "taskbar://input", now);
     }
 }
@@ -350,6 +410,17 @@ mod tests {
         assert_eq!(toggled(0x0412, false, 0), (Some(true), Some(CMODE_NATIVE)));
         assert_eq!(toggled(0x0804, true, CMODE_NATIVE | CMODE_FULLSHAPE), (None, Some(CMODE_FULLSHAPE)));
         assert_eq!(toggled(0x0409, true, 0), (None, None));
+    }
+
+    #[test]
+    fn clicks_close_together_switch_once() {
+        let t0 = Instant::now();
+        assert!(may_toggle(false, None, t0));
+        assert!(!may_toggle(true, None, t0));
+        assert!(!may_toggle(false, Some(t0), t0 + Duration::from_millis(100)));
+        assert!(may_toggle(false, Some(t0), t0 + TOGGLE_GAP));
+        // A clock that went back is no reason to switch twice.
+        assert!(!may_toggle(false, Some(t0 + Duration::from_secs(1)), t0));
     }
 
     #[test]

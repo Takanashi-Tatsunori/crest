@@ -53,6 +53,32 @@ export function methodShort(name: string): string {
   return latin ? latin[0].slice(0, 3).toUpperCase() : Array.from(s.replace(/\s/g, "")).slice(0, 2).join("");
 }
 
+/** Windows' own UI fonts, Latin first: the input language's letters are drawn in these, as Windows draws them by the tray. */
+const UI_LATIN = '"Segoe UI Variable Text", "Segoe UI"';
+const UI_CJK: Record<string, string> = {
+  ja: '"Yu Gothic UI", "Meiryo UI"',
+  ko: '"Malgun Gothic"',
+  "zh-Hans": '"Microsoft YaHei UI", "Microsoft YaHei"',
+  "zh-Hant": '"Microsoft JhengHei UI", "Microsoft JhengHei"',
+};
+
+/**
+ * The language tag and the fonts for the input language's glyphs (あ, 가, 中, Ⓙ, 한): the language's own Windows UI font, so a
+ * kana or a Hangul letter is never drawn in a fallback font that does not match Windows' (or in one with bitmaps for small sizes).
+ * `lang` and `region` are the indicator's ("JPN", "JP"; "ZHO", "TW"). An empty tag for a language without such a font.
+ */
+export function imeFont(lang: string, region: string): { tag: string; family: string } {
+  const tag =
+    lang === "JPN" ? "ja" : lang === "KOR" ? "ko" : lang === "ZHO" || lang === "CHI" ? (["TW", "HK", "MO"].includes(region) ? "zh-Hant" : "zh-Hans") : "";
+  const cjk = UI_CJK[tag];
+  return { tag, family: `${UI_LATIN}, ${cjk ? `${cjk}, ` : ""}sans-serif` };
+}
+
+/** Clicks on the input mode icon closer together than this are one (Rust drops them too, input.rs `TOGGLE_GAP`). */
+export const IME_CLICK_GAP = 350;
+/** Whether a click at `now` (ms) switches the input mode, the last one that did having been at `last`. */
+export const imeClickCounts = (last: number | null, now: number): boolean => last === null || now - last >= IME_CLICK_GAP || now < last;
+
 /** What the privacy button shows, in Windows' order. */
 export const privacyParts = (p: PrivacyState): ("mic" | "camera" | "location")[] => (["mic", "camera", "location"] as const).filter((k) => p[k]);
 /** What Add Windows button offers, in SYS_IDS' order: the buttons not on the bar. */

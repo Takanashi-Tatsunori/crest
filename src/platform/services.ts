@@ -1610,7 +1610,7 @@ export const taskbar = {
   shell: (action: "start" | "winx" | "quick" | "taskmgr" | "search" | "taskview" | "widgets" | "input" | "desktop" | "keyboard" | "cast"): Promise<void> => (isNative ? invoke("taskbar_shell", { action }) : Promise.resolve()),
   /** The keyboard language of the window in front, as Windows' indicator writes it; null with one layout installed. */
   input: (): Promise<InputLang | null> => (isNative ? invoke<InputLang | null>("taskbar_input") : Promise.resolve(null)),
-  /** A click on the input mode icon: the input method in front switches as Windows' own icon does (あ ⇄ A, 가 ⇄ A, 中 ⇄ 英). */
+  /** Switches the input method in front, as a click on Windows' input mode icon; returns at once, the bar hears the new mode after. */
   imeToggle: (): Promise<void> => (isNative ? invoke("taskbar_ime_toggle") : Promise.resolve()),
   /** The input language each time it changes; Rust sends it to the primary bar only. */
   onInput(handler: (lang: InputLang | null) => void): () => void {

@@ -4,7 +4,7 @@ import { PART_IDS, type PartId } from "../../notch/row/parts.ts";
 import { DEFAULT_OFF, TOOL_IDS } from "../../settings/tools.ts";
 import { TASKBAR_DEFAULTS, TOOL_BUTTONS, type BarItem, type Zone } from "./model.ts";
 import { statusPill } from "./statusModel.ts";
-import { SLIDE_KEEP_MS, addWidget, addableSys, addableTools, applyChoice, chosenChoice, privacyOnBar, privacyParts, clockHasSeconds, barPartsFor, barSources, barWidgets, hasWidgetMenu, isSys, isTool, isWidget, methodShort, pillWidget, previewInk, removeWidget, shownZones, sourcesAfter, sysPrimaryOnly, todoOnBar, toolOf, toolShown, trashable, variantKey, weatherWanted, widgetChoices, widgetPanel, widgetScale, widgetTool, widgetWidth } from "./widgets.ts";
+import { SLIDE_KEEP_MS, addWidget, addableSys, addableTools, applyChoice, chosenChoice, privacyOnBar, privacyParts, clockHasSeconds, barPartsFor, barSources, barWidgets, hasWidgetMenu, imeClickCounts, imeFont, isSys, isTool, isWidget, methodShort, pillWidget, previewInk, removeWidget, shownZones, sourcesAfter, sysPrimaryOnly, todoOnBar, toolOf, toolShown, trashable, variantKey, weatherWanted, widgetChoices, widgetPanel, widgetScale, widgetTool, widgetWidth } from "./widgets.ts";
 
 test("a widget's preview wears the bar's ink: Dark's under Liquid Glass + whatever the surface, the closed notch's on Notch, the theme's otherwise", () => {
   const dark = { "--color-label": "white", "--theme-accent": "blue" }, closed = { "--color-label": "white", "--accent": "red" };
@@ -337,4 +337,24 @@ test("Search added beside Start goes right after it, elsewhere at the end", () =
   assert.deepEqual(addWidget(zones, "sys:search", "center").center, ["start", "sys:search", "apps"]);
   assert.deepEqual(addWidget(zones, "sys:search", "right").right, ["clock", "sys:search", "crest"]);
   assert.deepEqual(addWidget(zones, "sys:recycle", "center").center, ["start", "apps", "sys:recycle"]);
+});
+
+test("the input language's glyphs are drawn in the language's own Windows UI font", () => {
+  assert.equal(imeFont("JPN", "JP").tag, "ja");
+  assert.match(imeFont("JPN", "JP").family, /^"Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI"/);
+  assert.equal(imeFont("KOR", "KR").tag, "ko");
+  assert.match(imeFont("KOR", "KR").family, /"Malgun Gothic"/);
+  assert.equal(imeFont("ZHO", "CN").tag, "zh-Hans");
+  assert.match(imeFont("ZHO", "CN").family, /"Microsoft YaHei UI"/);
+  assert.equal(imeFont("ZHO", "TW").tag, "zh-Hant");
+  assert.match(imeFont("ZHO", "HK").family, /"Microsoft JhengHei UI"/);
+  assert.deepEqual(imeFont("ENG", "US"), { tag: "", family: '"Segoe UI Variable Text", "Segoe UI", sans-serif' });
+});
+
+test("clicks on the input mode icon close together count once", () => {
+  assert.equal(imeClickCounts(null, 1000), true);
+  assert.equal(imeClickCounts(1000, 1100), false);
+  assert.equal(imeClickCounts(1000, 1350), true);
+  // A clock set back does not stop the icon for good.
+  assert.equal(imeClickCounts(5000, 1000), true);
 });
