@@ -1,0 +1,75 @@
+name: My Windows build
+
+# Builds an unsigned Windows x64 installer and portable zip of this personal copy of Crest and keeps them as a
+# downloadable artifact of the run (Actions > this run > Artifacts). Nothing is published as a release.
+# The in-app updater is pointed at this repository instead of upstream, so an upstream update never replaces this build.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: my-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Frontend tests
+        run: |
+          npm run typecheck
+          npm test
+      - name: Personal build config
+        shell: pwsh
+        run: |
+          $conf = @{
+            bundle  = @{ createUpdaterArtifacts = $false }
+            plugins = @{ updater = @{ endpoints = @("https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/latest.json") } }
+          }
+          $conf | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM "$env:RUNNER_TEMP/personal.conf.json"
+          Get-Content "$env:RUNNER_TEMP/personal.conf.json"
+      - name: Build crest-notify
+        shell: pwsh
+        working-directory: src-tauri
+        run: |
+          cargo build --release --bin crest-notify --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Build Crest
+        shell: pwsh
+        run: |
+          npx tauri build --target x86_64-pc-windows-msvc --config "$env:RUNNER_TEMP/personal.conf.json"
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $sha = "$env:GITHUB_SHA".Substring(0, 7)
+          New-Item -ItemType Directory -Force out | Out-Null
+          ./scripts/portable-package.ps1 -Exe src-tauri/target/x86_64-pc-windows-msvc/release/crest.exe -Destination "out/Crest-$version-$sha-Portable-x64.zip"
+          Copy-Item src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe out/
+          Get-ChildItem out | Format-Table Name, Length
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: crest-windows-x64-${{ github.sha }}
+          path: out/*
+          retention-days: 30
+          if-no-files-found: error
