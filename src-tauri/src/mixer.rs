@@ -70,23 +70,35 @@ struct Entry {
     volume: ISimpleAudioVolume,
 }
 
-/// `own` and every process below it, from (process, parent) pairs.
-fn tree_of(own: u32, parents: &[(u32, u32)]) -> HashSet<u32> {
+/// `own` and the processes below it that are Crest's own: WebView2 (which plays Crest's sounds) and Crest's helpers. The walk stops at
+/// any other program, so an app started from Crest's taskbar, Start or launcher (a child of Crest, as apps started from Windows' own
+/// taskbar are children of Explorer) and that app's own children stay in the mixer. From (process, parent, Crest's own) triples.
+fn tree_of(own: u32, procs: &[(u32, u32, bool)]) -> HashSet<u32> {
     let mut tree = HashSet::from([own]);
     // Not in order: a child can be listed before its parent.
-    while parents.iter().any(|(pid, parent)| tree.contains(parent) && tree.insert(*pid)) {}
+    while procs.iter().any(|(pid, parent, mine)| *mine && tree.contains(parent) && tree.insert(*pid)) {}
     tree
 }
 
-/// (process, parent) for every process, from one Toolhelp snapshot: no process is opened. None when Windows gives no snapshot.
-fn parent_pairs() -> Option<Vec<(u32, u32)>> {
+/// Whether a process by its exe file name can be part of Crest: WebView2's processes, or another copy of Crest's own exe.
+fn crest_side(exe: &str, own_exe: &str) -> bool {
+    let exe = exe.to_lowercase();
+    exe == "msedgewebview2.exe" || (!own_exe.is_empty() && exe == own_exe)
+}
+
+/// (process, parent, `crest_side`) for every process, from one Toolhelp snapshot: no process is opened. None when Windows gives no
+/// snapshot.
+fn parent_pairs() -> Option<Vec<(u32, u32, bool)>> {
+    let own_exe = std::env::current_exe().ok().map(|p| file_name(&p.to_string_lossy())).unwrap_or_default();
     let mut out = Vec::new();
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
         let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut more = Process32FirstW(snap, &mut entry).is_ok();
         while more {
-            out.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            out.push((entry.th32ProcessID, entry.th32ParentProcessID, crest_side(&exe, &own_exe)));
             more = Process32NextW(snap, &mut entry).is_ok();
         }
         let _ = CloseHandle(snap);
@@ -94,10 +106,10 @@ fn parent_pairs() -> Option<Vec<(u32, u32)>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// Whether each session process, by (pid, creation time), is Crest's or one of its children (WebView2 plays Crest's own sounds, alarm
-/// and focus sound, from one of them): as `known` has it, else from the tree below `own`, listed by `parents` only when a process is
+/// Whether each session process, by (pid, creation time), is Crest's or one of its own processes (WebView2 plays Crest's own sounds,
+/// alarm and focus sound, from one of them; apps Crest started are not, see `tree_of`): as `known` has it, else from the tree below `own`, listed by `parents` only when a process is
 /// new. The verdicts to keep for the next list; a new process has none while `parents` fails, so the next list asks again.
-fn own_verdicts(sessions: &[(u32, u64)], known: &HashMap<(u32, u64), bool>, own: u32, parents: impl FnOnce() -> Option<Vec<(u32, u32)>>) -> HashMap<(u32, u64), bool> {
+fn own_verdicts(sessions: &[(u32, u64)], known: &HashMap<(u32, u64), bool>, own: u32, parents: impl FnOnce() -> Option<Vec<(u32, u32, bool)>>) -> HashMap<(u32, u64), bool> {
     let tree = LazyCell::new(|| parents().map(|pairs| tree_of(own, &pairs)));
     sessions
         .iter()
@@ -557,10 +569,29 @@ mod tests {
     }
 
     #[test]
-    fn the_tree_holds_children_and_grandchildren() {
+    fn the_tree_holds_crests_own_children_and_grandchildren() {
         // Listed child first, as a process list can be.
-        let tree = tree_of(10, &[(30, 20), (20, 10), (40, 99), (11, 1)]);
+        let tree = tree_of(10, &[(30, 20, true), (20, 10, true), (40, 99, true), (11, 1, true)]);
         assert_eq!(tree, HashSet::from([10, 20, 30]));
+    }
+
+    #[test]
+    fn an_app_started_from_crest_stays_in_the_mixer_with_its_children() {
+        // 20: WebView2 under Crest; 50: Chrome started from Crest's taskbar, 60 its audio process (also Chrome), 70 a WebView2 of that app.
+        let procs = [(20, 10, true), (21, 20, true), (50, 10, false), (60, 50, false), (70, 50, true)];
+        assert_eq!(tree_of(10, &procs), HashSet::from([10, 20, 21]));
+        let own = own_verdicts(&[(21, 1), (50, 1), (60, 1), (70, 1)], &HashMap::new(), 10, || Some(procs.to_vec()));
+        assert_eq!(own, HashMap::from([((21, 1), true), ((50, 1), false), ((60, 1), false), ((70, 1), false)]));
+    }
+
+    #[test]
+    fn webview2_and_crests_own_exe_are_crest_side_and_nothing_else() {
+        assert!(crest_side("msedgewebview2.exe", "crest.exe"));
+        assert!(crest_side("MSEdgeWebView2.exe", "crest.exe"));
+        assert!(crest_side("Crest.exe", "crest.exe"));
+        assert!(!crest_side("chrome.exe", "crest.exe"));
+        assert!(!crest_side("Discord.exe", "crest.exe"));
+        assert!(!crest_side("", ""));
     }
 
     #[test]
@@ -568,7 +599,7 @@ mod tests {
         let walks = std::cell::Cell::new(0);
         let parents = || {
             walks.set(walks.get() + 1);
-            Some(vec![(20, 10), (30, 99)])
+            Some(vec![(20, 10, true), (30, 99, true)])
         };
         let first = own_verdicts(&[(20, 1), (30, 1)], &HashMap::new(), 10, parents);
         assert_eq!(first, HashMap::from([((20, 1), true), ((30, 1), false)]));
@@ -577,17 +608,17 @@ mod tests {
         assert_eq!(own_verdicts(&[(30, 1), (20, 1)], &first, 10, parents), first);
         assert_eq!(walks.get(), 1);
         // Pid 20 given out again to another program: a new creation time, walked again; a session gone is dropped.
-        assert_eq!(own_verdicts(&[(20, 2)], &first, 10, || Some(vec![(20, 77)])), HashMap::from([((20, 2), false)]));
+        assert_eq!(own_verdicts(&[(20, 2)], &first, 10, || Some(vec![(20, 77, true)])), HashMap::from([((20, 2), false)]));
         // Windows refuses the snapshot: only Crest itself and what is known are told, and the next poll asks again for the rest.
         let refused = own_verdicts(&[(20, 1), (40, 1), (10, 1)], &first, 10, || None);
         assert_eq!(refused, HashMap::from([((20, 1), true), ((10, 1), true)]));
-        assert_eq!(own_verdicts(&[(40, 1)], &refused, 10, || Some(vec![(40, 20), (20, 10)])), HashMap::from([((40, 1), true)]));
+        assert_eq!(own_verdicts(&[(40, 1)], &refused, 10, || Some(vec![(40, 20, true), (20, 10, true)])), HashMap::from([((40, 1), true)]));
     }
 
     #[test]
     fn the_snapshot_lists_this_process_under_its_parent() {
         let me = unsafe { GetCurrentProcessId() };
-        assert!(parent_pairs().unwrap().iter().any(|&(pid, parent)| pid == me && parent != 0));
+        assert!(parent_pairs().unwrap().iter().any(|&(pid, parent, mine)| pid == me && parent != 0 && mine));
     }
 
     #[test]
