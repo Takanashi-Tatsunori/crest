@@ -39,8 +39,6 @@ import { useBtPart } from "./parts/BtPart";
 import { useDayPart, useScreenTimePart } from "./parts/ScreenTimePart";
 import { isMac } from "../../platform/native";
 import { downloads } from "../../features/downloads/store";
-import { Eyes } from "../eyes/Eyes";
-import { EYES_WIDTH } from "../eyes/gaze";
 
 /** True while `on`, and for `ms` after it turns off: GSMTC reports a short pause on seek and track change. */
 export function useHeld(on: boolean, ms: number): boolean {
@@ -122,8 +120,7 @@ export function CompactRow({ room, scale, covered, onWidth }: { room: number; sc
   const parts: { item: RowItem; draw: (p: PlacedPart) => ReactNode }[] = [];
   const fixed = (id: string, width: number, draw: () => ReactNode) => parts.push({ item: { id, kind: "fixed", width }, draw });
   if (np && shown.cover) fixed("cover", 20, () => <LiveArtwork artwork={np.artwork} />);
-  // The eyes stand beside the cover, and are the first to make room (layout.ts DROP_ORDER); a sung line or music-only mode takes the row alone.
-  if (closed.eyes && !lyricOnly && !musicOnly) fixed("eyes", EYES_WIDTH, () => <Eyes paused={covered} />);
+  // This build shows no eyes in the row (#91): the owner did not want them, so the saved switch is ignored and the settings have none.
   if (lyricOnly) {
     const text = measureText(lyricOnly.main);
     const subText = lyricOnly.sub ? measureText(lyricOnly.sub, CAPTION_FONT) : 0;

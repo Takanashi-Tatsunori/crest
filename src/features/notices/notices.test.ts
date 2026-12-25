@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { NOTICE_DEFAULTS, MAX_APPS, inQuiet, minutes, normalizeNotices, rememberApp, route, ruleFor, setRule } from "./rules.ts";
-import { HISTORY, addNotice, appOpens, removeApp, removeToasts, type Notice } from "./history.ts";
+import { HISTORY, WITHDRAW_GRACE_MS, addNotice, appOpens, removeApp, removeToasts, type Notice } from "./history.ts";
 import { duration, noticeText, popLine, shortTime } from "./format.ts";
 
 const tr = (de: string, vars?: Record<string, string | number>) => (vars ? `${de} ${JSON.stringify(vars)}` : de);
@@ -108,9 +108,21 @@ test("history: replace key, age and cap", () => {
 
 test("history: toasts that left the notification centre go, the rest stay (issue #30)", () => {
   const list = [n({ id: "a", windowsId: 7 }), n({ id: "b", windowsId: 8 }), n({ id: "c", source: "cli" }), n({ id: "d", windowsId: null })];
-  assert.deepEqual(removeToasts(list, [7, 99]).map((x) => x.id), ["b", "c", "d"]);
+  const later = WITHDRAW_GRACE_MS;
+  assert.deepEqual(removeToasts(list, [7, 99], later).map((x) => x.id), ["b", "c", "d"]);
   // Nothing of ours went: the same list, so the history does not draw again.
-  assert.equal(removeToasts(list, [99]), list);
+  assert.equal(removeToasts(list, [99], later), list);
+});
+
+test("history: a toast its app withdraws within seconds stays (Discord tidies every toast away)", () => {
+  const at = 1_000_000;
+  const list = [n({ id: "new", windowsId: 7, at }), n({ id: "old", windowsId: 8, at: at - WITHDRAW_GRACE_MS })];
+  // Both withdrawn 2 s after the new one came in: the old one was read, the new one only tidied away.
+  assert.deepEqual(removeToasts(list, [7, 8], at + 2000).map((x) => x.id), ["new"]);
+  // Only the new one, still within the grace: nothing goes, the same list.
+  assert.equal(removeToasts(list, [7], at + WITHDRAW_GRACE_MS - 1), list);
+  // Withdrawn later, once read in the app: it goes (issue #30).
+  assert.deepEqual(removeToasts(list, [7], at + WITHDRAW_GRACE_MS).map((x) => x.id), ["old"]);
 });
 
 test("words", () => {

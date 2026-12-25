@@ -229,12 +229,13 @@ export function deleteNotice(id: string) {
 /*
  * The other way round: a toast that left the notification centre leaves Crest too, say once its app withdrew it
  * because the message was read there (issue #30). In the queue, so a toast withdrawn right after it came in is not
- * added back by the notice still on its way.
+ * added back by the notice still on its way. A toast withdrawn within seconds of coming in stays (removeToasts): some apps
+ * tidy every toast away that fast, and their notices would otherwise vanish from the notch and the history unseen.
  */
 function forgetToasts(ids: number[]) {
   queue = queue
     .then(() => {
-      history.set((list) => removeToasts(list, ids));
+      history.set((list) => removeToasts(list, ids, Date.now()));
       const shown = popping.get();
       if (shown && !history.get().includes(shown)) dismissPop();
     })

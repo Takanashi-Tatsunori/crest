@@ -1454,20 +1454,6 @@ function Display() {
       <SizeSettings />
       <ClosedParts />
       <PetSettingsRows />
-      {/* Inside the closed row (src/notch/eyes): the line and the side column have no room for them. */}
-      <Row
-        icon="visibility"
-        label={t("Augen in der Notch")}
-        hint={
-          s.display.idleStyle === "line" || across(s.dock.edge)
-            ? t("Braucht Notch oder Kapsel oben oder unten: auf der Linie und an der Seite ist kein Platz für die Augen")
-            : isLinux
-              ? t("Leuchten in der geschlossenen Notch und blinzeln ab und zu")
-              : t("Leuchten in der geschlossenen Notch, blinzeln ab und zu und schauen zum Mauszeiger")
-        }
-      >
-        <Switch label={t("Augen in der Notch")} checked={s.closed.eyes} onChange={(eyes) => updateSettings((cur) => ({ closed: { ...cur.closed, eyes } }))} />
-      </Row>
       <Row icon="linear_scale" label={t("Fortschritt auf der Linie")} hint={t("Zeigt, wie weit das Lied ist, solange Musik läuft")}>
         <Switch label={t("Fortschritt auf der Linie")} checked={s.closed.lineProgress} onChange={(lineProgress) => updateSettings((cur) => ({ closed: { ...cur.closed, lineProgress } }))} />
       </Row>

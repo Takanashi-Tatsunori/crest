@@ -44,9 +44,20 @@ export function removeNotice(list: Notice[], id: string): Notice[] {
   return list.filter((n) => n.id !== id);
 }
 
-/** Drops the Windows notices whose toasts left the notification centre; the same list when none of them is here. */
-export function removeToasts(list: Notice[], ids: number[]): Notice[] {
-  const kept = list.filter((n) => !(n.source === "windows" && typeof n.windowsId === "number" && ids.includes(n.windowsId)));
+/**
+ * How long after a toast came in its leaving the notification centre is not taken as read. Some apps (Discord) withdraw every
+ * toast a few seconds after showing it, and those notices would leave the history and the notch before anyone saw them.
+ */
+export const WITHDRAW_GRACE_MS = 15_000;
+
+/**
+ * Drops the Windows notices whose toasts left the notification centre, except those that came in under WITHDRAW_GRACE_MS
+ * before `now`; the same list when none of them goes.
+ */
+export function removeToasts(list: Notice[], ids: number[], now: number): Notice[] {
+  const kept = list.filter(
+    (n) => !(n.source === "windows" && typeof n.windowsId === "number" && ids.includes(n.windowsId) && now - n.at >= WITHDRAW_GRACE_MS),
+  );
   return kept.length === list.length ? list : kept;
 }
 
