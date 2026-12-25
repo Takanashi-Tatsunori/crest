@@ -6,7 +6,7 @@
 //!
 //! Async on purpose: creating a window from a sync command deadlocks on Windows.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::window::Color;
@@ -30,6 +30,14 @@ static BACKGROUND: Mutex<Option<[u8; 3]>> = Mutex::new(None);
 /// How long a closed window stays hidden before it is destroyed. Its page keeps its scripts, not its React tree.
 const KEEP_HIDDEN: Duration = Duration::from_secs(180);
 static KEPT: Kept = Kept::new();
+/// The window's handle while it exists, 0 otherwise: the bar lists this one of Crest's windows like an app's (taskbar/tasks.rs).
+static HANDLE: AtomicIsize = AtomicIsize::new(0);
+
+/// The settings window's handle, 0 when there is none.
+pub(crate) fn handle() -> isize {
+    HANDLE.load(Ordering::Relaxed)
+}
+
 /// The page has loaded and listens. A close before that destroys the window: the page would miss it and draw while hidden.
 static LOADED: AtomicBool = AtomicBool::new(false);
 
@@ -148,6 +156,10 @@ pub async fn settings_window_open(section: Option<String>, query: Option<String>
         })
         .and_then(|b| b.build())
         .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        HANDLE.store(hwnd.0 as isize, Ordering::Relaxed);
+    }
     // Opened during a recording or screenshot, or while Crest is hidden from screen sharing: left out of it like the notch.
     #[cfg(windows)]
     crate::capture::exclude_if_capturing(&app);
@@ -184,6 +196,7 @@ pub async fn settings_window_open(section: Option<String>, query: Option<String>
             });
         }
         WindowEvent::Destroyed => {
+            HANDLE.store(0, Ordering::Relaxed);
             LOADED.store(false, Ordering::Relaxed);
             FOCUSED.store(false, Ordering::Relaxed);
             if !KEPT.destroyed() {

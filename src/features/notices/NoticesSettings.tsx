@@ -10,7 +10,7 @@ import { isLinux } from "../../platform/native";
 
 const modeText: Record<string, string> = {
   "event-log": "Aktiv · liest jede neue Mitteilung, sobald Windows sie meldet",
-  polling: "Aktiv · prüft alle 5 s (Ereignisprotokoll nicht verfügbar)",
+  polling: "Aktiv · prüft jede Sekunde (Ereignisprotokoll nicht verfügbar)",
   failed: "Windows liefert keine Mitteilungen",
   off: "Aus",
 };

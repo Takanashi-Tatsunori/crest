@@ -1367,7 +1367,7 @@
  "Liest Titel und Text der Mitteilungen anderer Apps, ändert nichts": "Legge titolo e testo delle notifiche di altre app, non modifica nulla",
  "Aktiv · liest jede neue Mitteilung, sobald Windows sie meldet": "Attivo · legge ogni nuova notifica appena Windows la segnala",
  "Aktiv · liest jede neue Mitteilung, sobald der Desktop sie meldet": "Attivo · legge ogni nuova notifica appena il desktop la segnala",
- "Aktiv · prüft alle 5 s (Ereignisprotokoll nicht verfügbar)": "Attivo · controlla ogni 5 s (registro eventi non disponibile)",
+ "Aktiv · prüft jede Sekunde (Ereignisprotokoll nicht verfügbar)": "Attivo · controlla ogni 1 s (registro eventi non disponibile)",
  "Windows liefert keine Mitteilungen": "Windows non restituisce notifiche",
  "Der Desktop liefert keine Mitteilungen": "Il desktop non restituisce notifiche",
  "Zugriff erlauben": "Consenti accesso",

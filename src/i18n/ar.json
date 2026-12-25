@@ -1367,7 +1367,7 @@
  "Liest Titel und Text der Mitteilungen anderer Apps, ändert nichts": "يقرأ عنوان إعلامات التطبيقات الأخرى ونصها، ولا يغيّر شيئًا",
  "Aktiv · liest jede neue Mitteilung, sobald Windows sie meldet": "مفعّل · يقرأ كل إعلام جديد فور إبلاغ Windows عنه",
  "Aktiv · liest jede neue Mitteilung, sobald der Desktop sie meldet": "مفعّل · يقرأ كل إعلام جديد فور إبلاغ سطح المكتب عنه",
- "Aktiv · prüft alle 5 s (Ereignisprotokoll nicht verfügbar)": "مفعّل · يتحقق كل 5 s (سجل الأحداث غير متاح)",
+ "Aktiv · prüft jede Sekunde (Ereignisprotokoll nicht verfügbar)": "مفعّل · يتحقق كل 1 s (سجل الأحداث غير متاح)",
  "Windows liefert keine Mitteilungen": "لا يُرجع Windows أي إعلامات",
  "Der Desktop liefert keine Mitteilungen": "لا يُرجع سطح المكتب أي إعلامات",
  "Zugriff erlauben": "السماح بالوصول",

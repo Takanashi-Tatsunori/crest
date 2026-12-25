@@ -1369,7 +1369,7 @@
 "Auf diesem Windows nicht verfügbar": "此 Windows 版本不支援",
 "Liest Titel und Text der Mitteilungen anderer Apps, ändert nichts": "讀取其他應用程式通知的標題與內容，不會進行任何修改",
 "Aktiv · liest jede neue Mitteilung, sobald Windows sie meldet": "已啟用 · Windows 回報新通知時立即讀取",
-"Aktiv · prüft alle 5 s (Ereignisprotokoll nicht verfügbar)": "已啟用 · 每 5 秒檢查一次（事件記錄無法使用）",
+"Aktiv · prüft jede Sekunde (Ereignisprotokoll nicht verfügbar)": "已啟用 · 每 1 秒檢查一次（事件記錄無法使用）",
 "Windows liefert keine Mitteilungen": "Windows 未提供通知",
 "Zugriff erlauben": "允許存取",
 "Bereit · für Skripte und Agent-Hooks": "就緒 · 供指令碼與 Agent Hook 使用",

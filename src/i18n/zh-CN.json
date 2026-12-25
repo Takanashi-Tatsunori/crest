@@ -1367,7 +1367,7 @@
  "Liest Titel und Text der Mitteilungen anderer Apps, ändert nichts": "读取其他应用通知的标题和正文，不做任何更改",
  "Aktiv · liest jede neue Mitteilung, sobald Windows sie meldet": "已开启 · Windows 报告新通知时立即读取",
  "Aktiv · liest jede neue Mitteilung, sobald der Desktop sie meldet": "已开启 · 桌面报告新通知时立即读取",
- "Aktiv · prüft alle 5 s (Ereignisprotokoll nicht verfügbar)": "已开启 · 每 5 秒检查一次（事件日志不可用）",
+ "Aktiv · prüft jede Sekunde (Ereignisprotokoll nicht verfügbar)": "已开启 · 每 1 秒检查一次（事件日志不可用）",
  "Windows liefert keine Mitteilungen": "Windows 未返回通知",
  "Der Desktop liefert keine Mitteilungen": "桌面未返回通知",
  "Zugriff erlauben": "允许访问",

@@ -1367,7 +1367,7 @@
  "Liest Titel und Text der Mitteilungen anderer Apps, ändert nichts": "दूसरे ऐप की सूचनाओं का शीर्षक और टेक्स्ट पढ़ता है, कुछ नहीं बदलता",
  "Aktiv · liest jede neue Mitteilung, sobald Windows sie meldet": "चालू · Windows के बताते ही हर नई सूचना पढ़ता है",
  "Aktiv · liest jede neue Mitteilung, sobald der Desktop sie meldet": "चालू · डेस्कटॉप के बताते ही हर नई सूचना पढ़ता है",
- "Aktiv · prüft alle 5 s (Ereignisprotokoll nicht verfügbar)": "चालू · हर 5 s में जाँचता है (इवेंट लॉग उपलब्ध नहीं)",
+ "Aktiv · prüft jede Sekunde (Ereignisprotokoll nicht verfügbar)": "चालू · हर 1 s में जाँचता है (इवेंट लॉग उपलब्ध नहीं)",
  "Windows liefert keine Mitteilungen": "Windows सूचनाएँ नहीं देता",
  "Der Desktop liefert keine Mitteilungen": "डेस्कटॉप सूचनाएँ नहीं देता",
  "Zugriff erlauben": "पहुँच की अनुमति दें",

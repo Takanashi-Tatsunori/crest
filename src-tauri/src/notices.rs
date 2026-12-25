@@ -24,7 +24,9 @@ use tokio::sync::watch;
 use crate::now_ms;
 use crate::notify_wire::{self, Frame, RateLimiter, Reply};
 
-const POLL: Duration = Duration::from_secs(5);
+/// Without the log: often enough to catch a toast its app withdraws within seconds (Discord does with every one), which a
+/// reading every 5 s missed entirely, and with it the notice and the app's banner, which Crest hides only for apps it has seen.
+const POLL: Duration = Duration::from_secs(1);
 /// Entries come in bursts (ten toasts at once give ten entries within milliseconds): one wait covers them.
 const COALESCE: Duration = Duration::from_millis(100);
 const CHANNEL: &str = "Microsoft-Windows-PushNotification-Platform/Operational";

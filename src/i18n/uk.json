@@ -1369,7 +1369,7 @@
  "Auf diesem Windows nicht verfügbar": "Недоступно в цій версії Windows",
  "Liest Titel und Text der Mitteilungen anderer Apps, ändert nichts": "Зчитує заголовок і текст сповіщень інших програм, нічого не змінює",
  "Aktiv · liest jede neue Mitteilung, sobald Windows sie meldet": "Увімкнено · зчитує кожне нове сповіщення, щойно Windows його надсилає",
- "Aktiv · prüft alle 5 s (Ereignisprotokoll nicht verfügbar)": "Увімкнено · перевіряє кожні 5 с (журнал подій недоступний)",
+ "Aktiv · prüft jede Sekunde (Ereignisprotokoll nicht verfügbar)": "Увімкнено · перевіряє кожні 1 с (журнал подій недоступний)",
  "Windows liefert keine Mitteilungen": "Windows не передає сповіщення",
  "Zugriff erlauben": "Надати доступ",
  "Bereit · für Skripte und Agent-Hooks": "Готово · для скриптів і хуків агентів",

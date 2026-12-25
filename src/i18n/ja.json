@@ -1367,7 +1367,7 @@
  "Liest Titel und Text der Mitteilungen anderer Apps, ändert nichts": "ほかのアプリの通知のタイトルと本文を読み取るだけで、何も変更しません",
  "Aktiv · liest jede neue Mitteilung, sobald Windows sie meldet": "オン · Windows が新しい通知を知らせるたびに読み取り",
  "Aktiv · liest jede neue Mitteilung, sobald der Desktop sie meldet": "オン · デスクトップが新しい通知を知らせるたびに読み取り",
- "Aktiv · prüft alle 5 s (Ereignisprotokoll nicht verfügbar)": "オン · 5秒ごとに確認（イベントログを利用できません）",
+ "Aktiv · prüft jede Sekunde (Ereignisprotokoll nicht verfügbar)": "オン · 1秒ごとに確認（イベントログを利用できません）",
  "Windows liefert keine Mitteilungen": "Windows から通知を取得できません",
  "Der Desktop liefert keine Mitteilungen": "デスクトップから通知を取得できません",
  "Zugriff erlauben": "アクセスを許可",

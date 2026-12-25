@@ -418,8 +418,15 @@ export const batteryOnBar = (zones: Record<Zone, BarItem[]>): boolean => ZONES.s
 export const barShowsBattery = (t: Pick<TaskbarSettings, "enabled" | "zones">): boolean =>
   t.enabled && (batteryOnBar(t.zones) || ZONES.some((z) => t.zones[z].includes("status")));
 
-/** Whether the spy that records the tray's icons runs: while the bar is on and a zone holds the tray; otherwise Explorer keeps the tray alone. */
-export const trayWanted = (t: TaskbarSettings): boolean => t.enabled && trayOnBar(t.zones);
+/**
+ * Whether the bar needs the spy (`taskbar.trayOn`): it records the tray's icons and also carries what apps report for their taskbar
+ * buttons, the badge on Discord's among them (taskband.rs). So the app buttons want it as much as the tray: without it no badge ever
+ * reaches the bar, and an app that starts meanwhile keeps sending its badges to Windows' taskbar for its whole run (#161).
+ */
+export const spyOnBar = (zones: Record<Zone, BarItem[]>): boolean => ZONES.some((z) => zones[z].includes("tray") || zones[z].includes("apps"));
+
+/** Whether the spy runs: while the bar is on and shows the tray or the app buttons; otherwise Explorer keeps the tray alone. */
+export const trayWanted = (t: TaskbarSettings): boolean => t.enabled && spyOnBar(t.zones);
 
 /** Whether the bar takes Windows' keys (`taskbar.keys`): while the bar is on and its switch is on. */
 export const keysWanted = (t: TaskbarSettings): boolean => t.enabled && t.winKeys;

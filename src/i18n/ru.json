@@ -1367,7 +1367,7 @@
  "Liest Titel und Text der Mitteilungen anderer Apps, ändert nichts": "Читает заголовок и текст уведомлений других приложений, ничего не меняет",
  "Aktiv · liest jede neue Mitteilung, sobald Windows sie meldet": "Вкл. · читает каждое новое уведомление, как только Windows его сообщает",
  "Aktiv · liest jede neue Mitteilung, sobald der Desktop sie meldet": "Вкл. · читает каждое новое уведомление, как только рабочий стол его сообщает",
- "Aktiv · prüft alle 5 s (Ereignisprotokoll nicht verfügbar)": "Вкл. · проверяет каждые 5 с (журнал событий недоступен)",
+ "Aktiv · prüft jede Sekunde (Ereignisprotokoll nicht verfügbar)": "Вкл. · проверяет каждые 1 с (журнал событий недоступен)",
  "Windows liefert keine Mitteilungen": "Windows не передаёт уведомления",
  "Der Desktop liefert keine Mitteilungen": "Рабочий стол не передаёт уведомления",
  "Zugriff erlauben": "Разрешить доступ",

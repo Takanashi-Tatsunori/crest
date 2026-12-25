@@ -29,7 +29,7 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyS
 use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, GetAncestor, GetWindowThreadProcessId, GetDesktopWindow, GetForegroundWindow, GetLastActivePopup, GetPropW, GetShellWindow, GetWindow, GetWindowLongPtrW,
-    CascadeWindows, GetWindowTextW, IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, SwitchToThisWindow, TileWindows, KillTimer, PostMessageW, SetForegroundWindow, SetTimer, ShowWindowAsync, EVENT_OBJECT_CLOAKED,
+    CascadeWindows, GetWindowTextW, InternalGetWindowText, IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, SwitchToThisWindow, TileWindows, KillTimer, PostMessageW, SetForegroundWindow, SetTimer, ShowWindowAsync, EVENT_OBJECT_CLOAKED,
     EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND,
     EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HSHELL_HIGHBIT,
     HSHELL_LANGUAGE, HSHELL_MONITORCHANGED, HSHELL_REDRAW, HSHELL_WINDOWREPLACED, HSHELL_WINDOWREPLACING, MDITILE_HORIZONTAL, MDITILE_VERTICAL, MDITILE_ZORDER,
@@ -626,12 +626,18 @@ fn look_of(hwnd: HWND, own: u32) -> Look {
     Look {
         visible: unsafe { IsWindowVisible(hwnd) }.as_bool(),
         cloaked: cloaked(hwnd),
-        own: display::window_pid(hwnd) == own,
+        own: crest_only(display::window_pid(hwnd), own, hwnd.0 as isize, crate::settings_window::handle()),
         owned: unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok_and(|o| !o.is_invalid()),
         ex: unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32,
         immersive: IMMERSIVE.contains(&display::class_name(hwnd).as_str()),
         deleted: !unsafe { GetPropW(hwnd, w!("ITaskList_Deleted")) }.is_invalid(),
     }
+}
+
+/// One of Crest's windows the bar leaves out: all of Crest's but the settings window (`settings`, its handle; 0 for none), which gets
+/// a button as on Windows' taskbar.
+fn crest_only(pid: u32, own: u32, hwnd: isize, settings: isize) -> bool {
+    pid == own && (settings == 0 || hwnd != settings)
 }
 
 /// Whether the window an event names could get a button: a top-level window that is `listable`.
@@ -658,11 +664,13 @@ fn active_seen(live: (isize, isize), seen: (isize, isize), listed: &[isize]) -> 
     active_of(live.0, live.1, listed).or_else(|| active_of(seen.0, seen.1, listed))
 }
 
-/// The title. Another process's window gives it without a message, so a hung app never holds the thread; Crest's own windows,
-/// which would get one, are never listed.
+/// The title. Another process's window gives it without a message, so a hung app never holds the thread; Crest's settings window,
+/// the one of Crest's that is listed, would get one from GetWindowTextW, so its text is read as stored instead
+/// (InternalGetWindowText), and this thread never waits on Crest's main thread.
 fn title(hwnd: HWND) -> String {
     let mut buf = [0u16; 256];
-    let len = unsafe { GetWindowTextW(hwnd, &mut buf) }.max(0) as usize;
+    let own = display::window_pid(hwnd) == unsafe { GetCurrentProcessId() };
+    let len = if own { unsafe { InternalGetWindowText(hwnd, &mut buf) } } else { unsafe { GetWindowTextW(hwnd, &mut buf) } }.max(0) as usize;
     String::from_utf16_lossy(&buf[..len])
 }
 
@@ -1236,6 +1244,8 @@ mod tests {
         assert!(!eligible(&Look { cloaked: true, ..l(0, false) }));
         assert!(!eligible(&Look { visible: false, ..l(0, false) }));
         assert!(!eligible(&Look { own: true, ..l(WS_EX_APPWINDOW.0, false) })); // Crest's own windows
+        // ... all but the settings window, which is listed like an app's.
+        assert!(crest_only(7, 7, 100, 200) && crest_only(7, 7, 100, 0) && !crest_only(7, 7, 200, 200) && !crest_only(8, 7, 100, 200));
         assert!(!eligible(&Look { immersive: true, ..l(0, false) })); // a shell surface without WS_EX_WINDOWEDGE
         assert!(eligible(&Look { immersive: true, ..l(WS_EX_WINDOWEDGE.0, false) })); // a UWP app frame
     }

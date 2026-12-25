@@ -1369,7 +1369,7 @@
  "Auf diesem Windows nicht verfügbar": "Not available on this Windows",
  "Liest Titel und Text der Mitteilungen anderer Apps, ändert nichts": "Reads the title and text of other apps' notifications, changes nothing",
  "Aktiv · liest jede neue Mitteilung, sobald Windows sie meldet": "On · reads each new notification as Windows reports it",
- "Aktiv · prüft alle 5 s (Ereignisprotokoll nicht verfügbar)": "On · checks every 5 s (event log not available)",
+ "Aktiv · prüft jede Sekunde (Ereignisprotokoll nicht verfügbar)": "On · checks every 1 s (event log not available)",
  "Windows liefert keine Mitteilungen": "Windows does not return notifications",
  "Zugriff erlauben": "Allow access",
  "Bereit · für Skripte und Agent-Hooks": "Ready · for scripts and agent hooks",

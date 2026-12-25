@@ -1367,7 +1367,7 @@
  "Liest Titel und Text der Mitteilungen anderer Apps, ändert nichts": "Lit le titre et le texte des notifications des autres applications, ne modifie rien",
  "Aktiv · liest jede neue Mitteilung, sobald Windows sie meldet": "Activé · lit chaque nouvelle notification dès que Windows la signale",
  "Aktiv · liest jede neue Mitteilung, sobald der Desktop sie meldet": "Activé · lit chaque nouvelle notification dès que le bureau la signale",
- "Aktiv · prüft alle 5 s (Ereignisprotokoll nicht verfügbar)": "Activé · vérifie toutes les 5 s (journal des événements indisponible)",
+ "Aktiv · prüft jede Sekunde (Ereignisprotokoll nicht verfügbar)": "Activé · vérifie toutes les 1 s (journal des événements indisponible)",
  "Windows liefert keine Mitteilungen": "Windows ne renvoie aucune notification",
  "Der Desktop liefert keine Mitteilungen": "Le bureau ne renvoie aucune notification",
  "Zugriff erlauben": "Autoriser l'accès",

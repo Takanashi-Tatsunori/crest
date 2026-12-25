@@ -60,6 +60,7 @@ import {
   stepItem,
   taskbarShown,
   trayIcon,
+  spyOnBar,
   trayOnBar,
   batteryOnBar,
   barShowsBattery,
@@ -578,10 +579,13 @@ test("the panel's order is strings, once each, and empty at first", () => {
   assert.deepEqual(normalizeTaskbar({ trayHidden: ["b", null, "a", "b"] }).trayHidden, ["b", "a"]);
 });
 
-test("the spy runs only while a bar shows the tray", () => {
+test("the spy runs while a bar shows the tray or the app buttons, whose badges pass it", () => {
   assert.equal(trayWanted({ ...TASKBAR_DEFAULTS, enabled: true }), true);
   assert.equal(trayWanted({ ...TASKBAR_DEFAULTS, enabled: false }), false);
-  assert.equal(trayWanted({ ...TASKBAR_DEFAULTS, enabled: true, zones: { left: [], center: ["start", "apps"], right: ["crest"] } }), false);
+  // No tray on the bar: the app buttons still want the badges.
+  assert.equal(trayWanted({ ...TASKBAR_DEFAULTS, enabled: true, zones: { left: [], center: ["start", "apps"], right: ["crest"] } }), true);
+  assert.equal(spyOnBar({ left: ["tray"], center: ["start"], right: ["crest"] }), true);
+  assert.equal(spyOnBar({ left: [], center: ["start"], right: ["crest"] }), false);
 });
 
 test("the notch tells Rust whether a zone holds the tray, whether the bar is on or off", () => {

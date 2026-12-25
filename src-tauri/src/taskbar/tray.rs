@@ -19,7 +19,7 @@
 //! accepts the change (or does not answer), so the app can re-register with its callback and version. Without the spy's window there
 //! are no icons.
 //!
-//! The spy runs while a zone holds the tray (`taskbar_tray_on`) and the bar's thread runs (mod.rs). Its thread never waits on the
+//! The spy runs while a zone holds the tray or the app buttons, whose badges pass it (`taskbar_tray_on`), and the bar's thread runs (mod.rs). Its thread never waits on the
 //! main thread, never takes explorer's lock and holds no lock across a forward, during which the messages sent to it run (an
 //! appbar call made under explorer's lock among them). Other threads read its atomics, post to it and take the icons' lock
 //! (`STORE`) for short reads and writes, never across a send, an emit or a picture's conversion.
@@ -81,7 +81,7 @@ const WAKE: usize = 4;
 
 /// The thread's id and the thread, while it runs. Held through a start and a stop, so there is never a second spy.
 static THREAD: Mutex<Option<(u32, JoinHandle<()>)>> = Mutex::new(None);
-/// A zone of the bar holds the tray (`taskbar_tray_on`).
+/// A zone of the bar holds the tray or the app buttons (`taskbar_tray_on`).
 static WISH: AtomicBool = AtomicBool::new(false);
 /// The spy's window, 0 while it has none.
 static SPY: AtomicIsize = AtomicIsize::new(0);

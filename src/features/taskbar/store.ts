@@ -7,7 +7,7 @@ import { islandOff } from "../window/model";
 import { settings, updateSettings } from "../../settings/store";
 import { normalizeFavorites, type AppIcons } from "../launcher/apps";
 import { feedStores, panelStores } from "./barStores";
-import { applyWindowsPins, keptPinIds, keysWanted, micWanted, statusWanted, trayOnBar, type TaskbarSettings, type WindowList } from "./model";
+import { applyWindowsPins, keptPinIds, keysWanted, micWanted, spyOnBar, statusWanted, type TaskbarSettings, type WindowList } from "./model";
 
 /** In the bar's window: the open windows grouped by app, as Rust last sent them. */
 export const barWindows = createStore<WindowList>({ groups: [], active: null });
@@ -75,7 +75,7 @@ export function startTaskbar() {
   };
   const sync = () => {
     const { enabled, height, shape, pinned, autoHide, activeScreenOnly, hideAlways, allScreens, appsOn, position, allDesktops, endTask, keepClear } = settings.get().taskbar;
-    const wantTray = trayOnBar(settings.get().taskbar.zones);
+    const wantTray = spyOnBar(settings.get().taskbar.zones);
     // Outside the queue: a flag the display poll reads, which never waits for a bar to be built or taken down.
     if (`${autoHide}|${activeScreenOnly}|${hideAlways}` !== hides) {
       hides = `${autoHide}|${activeScreenOnly}|${hideAlways}`;
@@ -96,8 +96,8 @@ export function startTaskbar() {
       ends = endTask;
       void taskbar.endTask(endTask).catch(() => {});
     }
-    // Likewise, whether a zone holds the tray: Rust runs the spy while it does and the bar is on, so the bar turned off stops the
-    // spy in Rust after Windows' taskbar is back (mod.rs `stop`), and the tray taken off stops it here, giving Explorer every icon back.
+    // Likewise, whether a zone holds the tray or the app buttons (spyOnBar): Rust runs the spy while it does and the bar is on, so the
+    // bar turned off stops the spy in Rust after Windows' taskbar is back (mod.rs `stop`), and a bar without either stops it here.
     if (wantTray !== tray) {
       tray = wantTray;
       void taskbar.trayOn(wantTray).catch(() => {});
