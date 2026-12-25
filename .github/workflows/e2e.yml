@@ -1,10 +1,9 @@
 name: E2E input indicator
 
 # Runs the built Crest on a Windows desktop and clicks the taskbar's input indicator with the real mouse while Notepad has the
-# Japanese and then the Korean IME (scripts/e2e/ime_indicator.py). Called by My Windows build beside the build; can also be run
-# by hand.
+# Japanese and then the Korean IME (scripts/e2e/ime_indicator.py). Only by hand (Actions > this workflow > Run workflow), never
+# on a push or a schedule: it builds Crest again and takes a Windows runner for about ten minutes.
 on:
-  workflow_call:
   workflow_dispatch:
 
 permissions:

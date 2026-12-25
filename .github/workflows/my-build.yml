@@ -3,6 +3,8 @@ name: My Windows build
 # Builds an unsigned Windows x64 installer and portable zip of this personal copy of Crest and keeps them as a
 # downloadable artifact of the run (Actions > this run > Artifacts). Nothing is published as a release.
 # The in-app updater is pointed at this repository instead of upstream, so an upstream update never replaces this build.
+# Runs only on a push to main or by hand: two Windows jobs, the build and the Rust tests. The end-to-end test (e2e.yml) is not
+# part of it and runs only by hand.
 on:
   workflow_dispatch:
   push:
@@ -18,6 +20,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -77,6 +80,7 @@ jobs:
   # The Rust unit tests (input.rs among them) on Windows itself, as upstream runs them, beside the build so they never hold it up.
   rust-tests:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -102,7 +106,3 @@ jobs:
         run: |
           cargo test --lib --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { exit 1 }
-
-  # The built app on a Windows desktop: the taskbar's input indicator clicked with the real mouse (e2e.yml), beside the build.
-  e2e:
-    uses: ./.github/workflows/e2e.yml
