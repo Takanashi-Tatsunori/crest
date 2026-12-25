@@ -1,4 +1,4 @@
-name: E2E input indicator
+name: E2E input indicator (latency measurement branch)
 
 # Runs the built Crest on a Windows desktop and clicks the taskbar's input indicator with the real mouse while Notepad has the
 # Japanese and then the Korean IME (scripts/e2e/ime_indicator.py). Only by hand (Actions > this workflow > Run workflow), never
@@ -68,7 +68,7 @@ jobs:
         run: |
           $start = Get-Date
           "E2E_START=$($start.ToString('o'))" | Add-Content $env:GITHUB_ENV
-          python scripts/e2e/ime_indicator.py "$env:CREST_EXE" e2e-out
+          python scripts/e2e/latency.py "$env:CREST_EXE" e2e-out
           $code = $LASTEXITCODE
           exit $code
       - name: Crash reports
