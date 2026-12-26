@@ -41,6 +41,8 @@ fn settings_page(page: &str) -> Option<&'static str> {
         "dnd" => Some("ms-settings:notifications"),
         "access" => Some("ms-settings:easeofaccess"),
         "hotspot" => Some("ms-settings:network-mobilehotspot"),
+        // The input language picker's "more keyboard settings": Windows' Language & region page.
+        "language" => Some("ms-settings:regionlanguage"),
         _ => None,
     }
 }
@@ -71,6 +73,7 @@ mod tests {
         assert_eq!(settings_page("dnd"), Some("ms-settings:notifications"));
         assert_eq!(settings_page("access"), Some("ms-settings:easeofaccess"));
         assert_eq!(settings_page("hotspot"), Some("ms-settings:network-mobilehotspot"));
+        assert_eq!(settings_page("language"), Some("ms-settings:regionlanguage"));
         assert_eq!(settings_page("ms-availablenetworks:"), None);
         assert_eq!(settings_page("ms-settings:privacy"), None);
         assert_eq!(settings_page(""), None);

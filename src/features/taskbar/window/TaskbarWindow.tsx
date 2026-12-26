@@ -53,6 +53,7 @@ import { EjectMenu } from "./EjectMenu";
 import { FolderPanel } from "./FolderPanel";
 import { holdBriefly } from "./hold";
 import { HotspotMenu } from "./HotspotMenu";
+import { ImeMenu } from "./ImeMenu";
 import { Item, barHover, type ItemProps } from "./Item";
 import { markThick } from "../itemLook";
 import { ItemDrop } from "./ItemDrop";
@@ -85,7 +86,7 @@ export const primary = !isNative || getCurrentWebviewWindow().label === "taskbar
  * folder's, a folder's own, the Crest menu, the Recycle Bin's, the files opened last, the drives Eject can eject, the hotspot's, or a
  * widget's own.
  */
-type Menu = { kind: "app" | "list" | "window" | "group" | "move" | "folder"; b: BarButton } | { kind: "crest" } | { kind: "recycle" } | { kind: "recent" } | { kind: "eject" } | { kind: "hotspot" } | { kind: "widget"; id: PartId };
+type Menu = { kind: "app" | "list" | "window" | "group" | "move" | "folder"; b: BarButton } | { kind: "crest" } | { kind: "recycle" } | { kind: "recent" } | { kind: "eject" } | { kind: "hotspot" } | { kind: "ime" } | { kind: "widget"; id: PartId };
 /** An open menu, the button it opened from (null: a right click beside the buttons) and the span it opens over, CSS px. */
 type OpenMenu = Menu & { anchor: Element | null; x: number; w: number };
 /** The open preview card: the app's button, the span it opens over, CSS px, and whether a rest on the button or a click opened it. */
@@ -913,8 +914,8 @@ export function TaskbarWindow() {
           }}
           dragged={free ? () => false : afterDrag}
           onOpen={
-            sys === "recent" || sys === "eject"
-              ? (anchor) => toggle({ kind: sys }, anchor)
+            sys === "recent" || sys === "eject" || sys === "input"
+              ? (anchor) => toggle({ kind: sys === "input" ? "ime" : sys }, anchor)
               : sys === "searchbox"
                 ? openSearch
                 : sys === "recycle"
@@ -1126,6 +1127,8 @@ export function TaskbarWindow() {
                     ? t("Papierkorb")
                     : menu.kind === "recent"
                       ? t("Zuletzt geöffnet")
+                      : menu.kind === "ime"
+                        ? t("Tastaturlayout")
                       : menu.kind === "eject" || menu.kind === "hotspot"
                         ? t(SYS_INFO[menu.kind].label)
                         : menu.kind === "widget"
@@ -1147,6 +1150,8 @@ export function TaskbarWindow() {
                 <RecycleMenu close={closeMenu} anchor={menu.anchor instanceof HTMLElement ? spanOf(menu.anchor) : { x: menu.x, w: menu.w }} />
               ) : menu.kind === "recent" ? (
                 <RecentMenu close={closeMenu} />
+              ) : menu.kind === "ime" ? (
+                <ImeMenu close={closeMenu} />
               ) : menu.kind === "eject" ? (
                 // Its answer goes above the button it opened over, as the button's own would.
                 <EjectMenu close={closeMenu} say={(text, failed) => (failed ? setError : setNote)({ key: "sys:eject", text })} />

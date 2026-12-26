@@ -60,7 +60,7 @@ export function SysButton({ id, item, dragged, onOpen, say }: {
   onOpen?: (anchor: HTMLElement, keyboard?: boolean) => void;
   say: (text: string, failed: boolean) => void;
 }) {
-  if (id === "input") return <InputButton item={item} dragged={dragged} />;
+  if (id === "input") return <InputButton item={item} dragged={dragged} onOpen={onOpen} />;
   if (id === "privacy") return <PrivacyButton item={item} dragged={dragged} />;
   if (id === "recycle") return <RecycleButton item={item} dragged={dragged} onOpen={onOpen} />;
   if (id === "theme") return <ThemeButton item={item} dragged={dragged} />;
@@ -163,17 +163,20 @@ export function SearchBoxFace({ k }: { k: number }) {
  * input methods keep the language over the method's short name, "ZHO" over "微信": Microsoft Pinyin, WeChat Input, Rime and Sogou
  * share one layout, #99); and before it the input mode icon of a Chinese, Japanese or Korean input method (あ / カ / Ａ / _ｶ / _A /
  * A, 가 / A, 中 / 英), with Japanese alone only that icon, as Windows: あ Ⓙ, 가 한, thin, in the language's own Windows UI font. Both follow the window in front. A click on the indicator
- * opens Windows' switcher, as Win+Space; a click on the mode icon switches the input method, as a click on Windows' own (あ ⇄ A),
+ * opens the input language picker (ImeMenu), as Windows' list by the tray; a click on the mode icon switches the input method, as a click on Windows' own (あ ⇄ A),
  * once for clicks close together (imeClickCounts; Rust drops them too).
  */
-function InputButton({ item, dragged }: { item: Omit<ItemProps, "onClick" | "children">; dragged: (e: { detail: number }) => boolean }) {
+function InputButton({ item, dragged, onOpen }: { item: Omit<ItemProps, "onClick" | "children">; dragged: (e: { detail: number }) => boolean; onOpen?: (anchor: HTMLElement) => void }) {
   useEffect(() => startInput(), []);
   // While the pointer is on the button the bar does not take the keyboard from the app in front (input.rs `taskbar_ime_hover`),
   // as Windows' own icons: a click switches that app's input method, or opens Windows' switcher for it. Given back whenever the
   // pointer is elsewhere, so the bar's menus and fields take the keyboard as before.
   useEffect(() => {
     const away = (e: PointerEvent) => {
-      const button = e.target instanceof Element ? e.target.closest("button") : null;
+      const target = e.target instanceof Element ? e.target : null;
+      // The input language picker (ImeMenu) keeps the bar unfocusable too: a row's click switches the app in front.
+      if (target?.closest("[data-ime-menu]")) return;
+      const button = target?.closest("button") ?? null;
       if (!button?.querySelector("[data-ime-button]")) void taskbar.imeHover(false).catch(() => {});
     };
     const gone = () => void taskbar.imeHover(false).catch(() => {});
@@ -216,7 +219,9 @@ function InputButton({ item, dragged }: { item: Omit<ItemProps, "onClick" | "chi
         // where the pointer is (`onModeIcon`): the button holds the pointer from the press, so the click's target is the button.
         const mode = e.currentTarget.querySelector("[data-ime-mode]")?.getBoundingClientRect() ?? null;
         const onMode = !lang.indicator || onModeIcon(mode, e.clientX, e.clientY);
-        if (!onMode) return void taskbar.shell("input").catch(() => {});
+        // The indicator opens the input language picker (ImeMenu), as Windows' own list by the tray; Windows' switcher
+        // (Win+Space) only where the bar has no picker to open.
+        if (!onMode) return void (onOpen ? onOpen(e.currentTarget) : taskbar.shell("input").catch(() => {}));
         const now = Date.now();
         if (!imeClickCounts(lastImeClick, now)) return;
         lastImeClick = now;
@@ -256,7 +261,7 @@ let lastImeClick: number | null = null;
  * A letter in a thin ring, as Windows draws Ⓙ for a Japanese input method: drawn, not taken from a font, so it is as crisp and as thin
  * as Windows' at any size and scale, with a one pixel line.
  */
-function CircledLetter({ letter, size }: { letter: string; size: number }) {
+export function CircledLetter({ letter, size }: { letter: string; size: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1} strokeLinecap="round" aria-hidden>
       <circle cx="8" cy="8" r="7.5" vectorEffect="non-scaling-stroke" />

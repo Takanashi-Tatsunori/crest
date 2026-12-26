@@ -2525,5 +2525,8 @@
  "Alle GPUs zeigen": "إظهار كل وحدات GPU",
  "Eine Zeile pro GPU im Tool, statt per Klick zu wechseln": "سطر لكل GPU في الأداة بدلًا من التبديل بنقرة",
  "Schalte die Leiste aus, bevor du Crest deinstallierst. Sonst kommt die Windows-Taskleiste erst bei der nächsten Anmeldung zurück, und blendet sie sich dann automatisch aus, schaltest du das in den Windows-Einstellungen unter Taskleiste aus": "أوقف الشريط قبل إلغاء تثبيت Crest. وإلا فلن يعود شريط مهام Windows إلا عند تسجيل الدخول التالي، وإذا صار يختفي تلقائيًا بعدها فأوقف ذلك من إعدادات Windows ضمن شريط المهام",
- "Sprechende": "المتحدثون"
+ "Sprechende": "المتحدثون",
+ "Tastaturlayout": "تخطيط لوحة المفاتيح",
+ "Weitere Tastatureinstellungen": "المزيد من إعدادات لوحة المفاتيح",
+ "Keine Eingabesprachen gefunden": "لم يتم العثور على لغات إدخال"
 }

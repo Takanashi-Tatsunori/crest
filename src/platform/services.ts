@@ -1520,6 +1520,19 @@ export type RecycleBin = { items: number; bytes: number };
 export type InputLang = { lang: string; region: string; method: string | null; indicator: boolean; glyph: string | null; mode: string | null };
 
 /**
+ * One row of the bar's input language picker (taskbar/input.rs `taskbar_ime_layouts`), as Windows' own list by the tray: the
+ * language in Windows' language ("日本語"), the input method or layout under it ("Microsoft IME", "US"), the indicator's letters
+ * and glyph, and whether it is the one in front. `key` names the keyboard layout a choice asks for.
+ */
+export type ImeLayout = { key: string; name: string; method: string | null; lang: string; region: string; glyph: string | null; active: boolean };
+
+/** The picker's rows in the browser demo. */
+const demoLayouts: ImeLayout[] = [
+  { key: "0x4110411", name: "日本語", method: "Microsoft IME", lang: "JPN", region: "JP", glyph: "Ⓙ", active: true },
+  { key: "0x4120412", name: "韓国語", method: "Microsoft IME", lang: "KOR", region: "KR", glyph: "한", active: false },
+];
+
+/**
  * The mobile hotspot (taskbar/toggles.rs): on, off, switching, or why it cannot be used (no internet, a policy, the system, this PC);
  * how many devices use it and how many may. Never the network's name or password, nor the devices' names.
  */
@@ -1612,6 +1625,10 @@ export const taskbar = {
   input: (): Promise<InputLang | null> => (isNative ? invoke<InputLang | null>("taskbar_input") : Promise.resolve(null)),
   /** Switches the input method in front, as a click on Windows' input mode icon; returns at once, the bar hears the new mode after. */
   imeToggle: (): Promise<void> => (isNative ? invoke("taskbar_ime_toggle") : Promise.resolve()),
+  /** The rows of the input language picker, read when it opens. */
+  imeLayouts: (): Promise<ImeLayout[]> => (isNative ? invoke<ImeLayout[]>("taskbar_ime_layouts") : Promise.resolve(demoLayouts)),
+  /** Asks the app in front for the keyboard layout a picker row names; returns at once, the bar hears the new language after. */
+  imeSelect: (key: string): Promise<void> => (isNative ? invoke("taskbar_ime_select", { key }) : Promise.resolve()),
   /** The pointer came onto (true) or left (false) the input button: while it is on it, a click there leaves the keyboard with the app in front. */
   imeHover: (over: boolean): Promise<void> => (isNative ? invoke("taskbar_ime_hover", { over }) : Promise.resolve()),
   /** The input language each time it changes; Rust sends it to the primary bar only. */
@@ -1765,7 +1782,7 @@ export const taskbar = {
     return () => void off.then((f) => f());
   },
   /** One of Windows' settings pages, by name (Rust maps it to its URI). */
-  settings: (page: "home" | "saver" | "airplane" | "ethernet" | "wifi" | "bluetooth" | "location" | "microphone" | "camera" | "mixer" | "night" | "dnd" | "access" | "hotspot"): Promise<void> => (isNative ? invoke("taskbar_settings", { page }) : Promise.resolve()),
+  settings: (page: "home" | "saver" | "airplane" | "ethernet" | "wifi" | "bluetooth" | "location" | "microphone" | "camera" | "mixer" | "night" | "dnd" | "access" | "hotspot" | "language"): Promise<void> => (isNative ? invoke("taskbar_settings", { page }) : Promise.resolve()),
   /**
    * In a bar: it shows or hides (a full-screen app, the hide hotkey, slid off the screen); Rust sends each bar its own, which pauses
    * its widgets. On this window only: a listener for any target would also hear the other bars'.

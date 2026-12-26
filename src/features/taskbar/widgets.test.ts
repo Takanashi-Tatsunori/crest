@@ -4,7 +4,7 @@ import { PART_IDS, type PartId } from "../../notch/row/parts.ts";
 import { DEFAULT_OFF, TOOL_IDS } from "../../settings/tools.ts";
 import { TASKBAR_DEFAULTS, TOOL_BUTTONS, type BarItem, type Zone } from "./model.ts";
 import { statusPill } from "./statusModel.ts";
-import { SLIDE_KEEP_MS, addWidget, addableSys, addableTools, applyChoice, chosenChoice, privacyOnBar, privacyParts, clockHasSeconds, barPartsFor, barSources, barWidgets, hasWidgetMenu, imeClickCounts, imeFont, onModeIcon, isSys, isTool, isWidget, methodShort, pillWidget, previewInk, removeWidget, shownZones, sourcesAfter, sysPrimaryOnly, todoOnBar, toolOf, toolShown, trashable, variantKey, weatherWanted, widgetChoices, widgetPanel, widgetScale, widgetTool, widgetWidth } from "./widgets.ts";
+import { SLIDE_KEEP_MS, addWidget, addableSys, addableTools, applyChoice, chosenChoice, privacyOnBar, privacyParts, clockHasSeconds, barPartsFor, barSources, barWidgets, hasWidgetMenu, imeClickCounts, imeFont, imeMenuKeeps, imeRowMark, onModeIcon, isSys, isTool, isWidget, methodShort, pillWidget, previewInk, removeWidget, shownZones, sourcesAfter, sysPrimaryOnly, todoOnBar, toolOf, toolShown, trashable, variantKey, weatherWanted, widgetChoices, widgetPanel, widgetScale, widgetTool, widgetWidth } from "./widgets.ts";
 
 test("a widget's preview wears the bar's ink: Dark's under Liquid Glass + whatever the surface, the closed notch's on Notch, the theme's otherwise", () => {
   const dark = { "--color-label": "white", "--theme-accent": "blue" }, closed = { "--color-label": "white", "--accent": "red" };
@@ -369,4 +369,19 @@ test("a click is on the input mode icon by where the pointer is, the icon's box 
   assert.equal(onModeIcon(box, 20, 48), false);
   // No mode icon: never on it.
   assert.equal(onModeIcon(null, 20, 20), false);
+});
+
+test("a picker row draws Windows' mark for its input method, else the language over its region", () => {
+  assert.deepEqual(imeRowMark({ lang: "JPN", region: "JP", method: "Microsoft IME", glyph: "Ⓙ" }), { ring: "J" });
+  assert.deepEqual(imeRowMark({ lang: "KOR", region: "KR", method: "Microsoft IME", glyph: "한" }), { text: "한" });
+  assert.deepEqual(imeRowMark({ lang: "ENG", region: "US", method: "US", glyph: null }), { top: "ENG", bottom: "US" });
+});
+
+test("the picker stays open only with the pointer on it or on the input button", () => {
+  // A stand-in for an element: what `closest` finds for each selector.
+  const at = (found: string[]) => ({ closest: (sel: string) => (found.includes(sel) ? {} : null) });
+  assert.equal(imeMenuKeeps(at(["[data-ime-menu]"])), true);
+  assert.equal(imeMenuKeeps(at(["button:has([data-ime-button])"])), true);
+  assert.equal(imeMenuKeeps(at([])), false);
+  assert.equal(imeMenuKeeps(null), false);
 });

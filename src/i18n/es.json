@@ -2525,5 +2525,8 @@
  "Alle GPUs zeigen": "Mostrar todas las GPU",
  "Eine Zeile pro GPU im Tool, statt per Klick zu wechseln": "Una fila por GPU en la herramienta, en lugar de cambiar con un clic",
  "Schalte die Leiste aus, bevor du Crest deinstallierst. Sonst kommt die Windows-Taskleiste erst bei der nächsten Anmeldung zurück, und blendet sie sich dann automatisch aus, schaltest du das in den Windows-Einstellungen unter Taskleiste aus": "Desactiva la barra antes de desinstalar Crest. Si no, la barra de tareas de Windows solo vuelve en el próximo inicio de sesión, y si después se oculta sola, desactívalo en Configuración de Windows, en Barra de tareas",
- "Sprechende": "Quién habla"
+ "Sprechende": "Quién habla",
+ "Tastaturlayout": "Distribución de teclado",
+ "Weitere Tastatureinstellungen": "Más opciones de teclado",
+ "Keine Eingabesprachen gefunden": "No se encontraron idiomas de entrada"
 }

@@ -13,21 +13,27 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
-use windows::core::{Interface, PCWSTR};
+use windows::core::{Interface, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::Globalization::{GetLocaleInfoEx, LCIDToLocaleName, LOCALE_SISO3166CTRYNAME, LOCALE_SISO639LANGNAME2};
+use windows::Win32::Globalization::{
+    GetLocaleInfoEx, LCIDToLocaleName, LOCALE_SISO3166CTRYNAME, LOCALE_SISO639LANGNAME2, LOCALE_SLOCALIZEDDISPLAYNAME, LOCALE_SLOCALIZEDLANGUAGENAME,
+};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_MULTI_SZ, RRF_RT_REG_SZ};
+use windows::Win32::UI::Shell::SHLoadIndirectString;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Input::Ime::ImmGetDefaultIMEWnd;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL};
 use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, ITfInputProcessorProfileMgr, ITfInputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, TF_INPUTPROCESSORPROFILE,
-    TF_PROFILETYPE_INPUTPROCESSOR,
+    TF_IPP_FLAG_ENABLED, TF_IPP_FLAG_SUBSTITUTEDBYINPUTPROCESSOR, TF_PROFILETYPE_INPUTPROCESSOR,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsWindow, SendMessageTimeoutW, SetForegroundWindow, GUITHREADINFO, SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_IME_CONTROL,
+    GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsWindow, PostMessageW, SendMessageTimeoutW, SetForegroundWindow, GUITHREADINFO, SMTO_ABORTIFHUNG, SMTO_BLOCK,
+    WM_IME_CONTROL, WM_INPUTLANGCHANGEREQUEST,
 };
 
 use super::bar;
+use super::input_pick::{self, Profile};
 
 /// "ITA" over "IT", and the input method's name where it is more than a keyboard layout: Microsoft Pinyin, WeChat Input, Rime
 /// and Sogou all share one zh-CN layout (#99). `indicator`: Windows shows the language indicator (two or more layouts);
@@ -410,6 +416,197 @@ fn give_back(app: &AppHandle, w: HWND) {
             super::trace::note(&format!("give_back skipped, front {:?} pid {pid}", front.0));
         }
     });
+}
+
+/// One row of the input language picker (`taskbar_ime_layouts`), as Windows' own list by the tray shows it: the language's name
+/// ("日本語"), the input method or layout under it ("Microsoft IME", "US"), the mark it draws (Ⓙ, 한, else the language over the
+/// region), and whether it is the one in front. `key` names the keyboard layout a choice asks for (`taskbar_ime_select`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ImeLayout {
+    key: String,
+    name: String,
+    method: Option<String>,
+    lang: String,
+    region: String,
+    glyph: Option<String>,
+    active: bool,
+}
+
+/// The keyboard layouts Windows has loaded for the user: the only ones a choice may ask for (`input_pick::chosen`).
+fn installed() -> Vec<usize> {
+    let n = unsafe { GetKeyboardLayoutList(None) }.max(0) as usize;
+    let mut list = vec![HKL::default(); n];
+    let got = unsafe { GetKeyboardLayoutList(Some(&mut list)) }.max(0) as usize;
+    list.truncate(got);
+    list.iter().map(|h| h.0 as usize).collect()
+}
+
+/// A locale's name ("ja-JP", NUL ended) for language id `langid`; None without one.
+fn locale_of(langid: u16) -> Option<Vec<u16>> {
+    let mut name = [0u16; 85];
+    let n = unsafe { LCIDToLocaleName(u32::from(langid), Some(&mut name), 0) };
+    (n > 0).then(|| name[..n as usize].to_vec())
+}
+
+/// A longer field of locale `name` than `info` takes: a language's name in Windows' own language ("日本語", "英語 (米国)").
+fn info_long(name: &[u16], kind: u32) -> String {
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetLocaleInfoEx(PCWSTR(name.as_ptr()), kind, Some(&mut buf)) };
+    String::from_utf16_lossy(&buf[..(n.max(1) as usize - 1).min(buf.len())])
+}
+
+/// A string value from the registry, the text a resource reference in it names ("@%SystemRoot%\system32\input.dll,-5000")
+/// read out; None when there is none.
+fn reg_text(root: HKEY, key: &str, value: &str) -> Option<String> {
+    let key = HSTRING::from(key);
+    let value = HSTRING::from(value);
+    let mut buf = [0u16; 260];
+    let mut size = (buf.len() * 2) as u32;
+    let ok = unsafe { RegGetValueW(root, &key, &value, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut size)) };
+    if ok.is_err() {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let text = String::from_utf16_lossy(&buf[..len]);
+    if text.starts_with('@') {
+        let mut out = [0u16; 260];
+        unsafe { SHLoadIndirectString(PCWSTR(buf.as_ptr()), &mut out, None) }.ok()?;
+        let len = out.iter().position(|&c| c == 0).unwrap_or(out.len());
+        return Some(String::from_utf16_lossy(&out[..len])).filter(|t| !t.is_empty());
+    }
+    Some(text).filter(|t| !t.is_empty())
+}
+
+/// A plain keyboard layout's name as Windows lists it ("US", "Japanese"), from its registry entry; None where Crest does not know it.
+fn layout_name(hkl: usize) -> Option<String> {
+    let key = format!(r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\{}", input_pick::klid(hkl)?);
+    reg_text(HKEY_LOCAL_MACHINE, &key, "Layout Display Name").or_else(|| reg_text(HKEY_LOCAL_MACHINE, &key, "Layout Text"))
+}
+
+/// The user's languages in the order of Windows' Language settings ("ko", "ja", "en-US"): the order Windows' own list follows.
+fn user_languages() -> Vec<String> {
+    let key = HSTRING::from(r"Control Panel\International\User Profile");
+    let value = HSTRING::from("Languages");
+    let mut size = 0u32;
+    if unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, &value, RRF_RT_REG_MULTI_SZ, None, None, Some(&mut size)) }.is_err() || size == 0 {
+        return Vec::new();
+    }
+    let mut buf = vec![0u16; (size as usize).div_ceil(2) + 1];
+    let mut size = (buf.len() * 2) as u32;
+    if unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, &value, RRF_RT_REG_MULTI_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut size)) }.is_err() {
+        return Vec::new();
+    }
+    buf.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
+}
+
+/// Every keyboard input profile Windows has for the user (text services' `EnumProfiles`), with the input method's name where it is
+/// one. Read here, on the thread that asks: the profile manager reads Windows' list and loads no input method into it.
+fn profiles() -> Vec<(Profile, Option<String>)> {
+    unsafe {
+        let Ok(mgr) = CoCreateInstance::<_, ITfInputProcessorProfileMgr>(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER) else {
+            return Vec::new();
+        };
+        let Ok(list) = mgr.EnumProfiles(0) else { return Vec::new() };
+        let names = mgr.cast::<ITfInputProcessorProfiles>().ok();
+        let mut out = Vec::new();
+        // At most 256 profiles: a list that never ends is no reason to hang.
+        for _ in 0..32 {
+            let mut batch = [TF_INPUTPROCESSORPROFILE::default(); 8];
+            let mut got = 0u32;
+            if list.Next(&mut batch, &mut got).is_err() || got == 0 {
+                break;
+            }
+            for p in &batch[..(got as usize).min(batch.len())] {
+                if p.catid != GUID_TFCAT_TIP_KEYBOARD {
+                    continue;
+                }
+                let method = p.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR;
+                let name = if method {
+                    names.as_ref().and_then(|n| n.GetLanguageProfileDescription(&p.clsid, p.langid, &p.guidProfile).ok()).map(|b| b.to_string().trim().to_owned())
+                } else {
+                    None
+                };
+                let profile = Profile {
+                    hkl: p.hkl.0 as usize,
+                    langid: p.langid,
+                    method,
+                    enabled: p.dwFlags & TF_IPP_FLAG_ENABLED != 0,
+                    substituted: p.dwFlags & TF_IPP_FLAG_SUBSTITUTEDBYINPUTPROCESSOR != 0,
+                };
+                out.push((profile, name.filter(|n| !n.is_empty())));
+            }
+            if (got as usize) < batch.len() {
+                break;
+            }
+        }
+        out
+    }
+}
+
+/// The picker's rows (`input_pick`), from the profiles and layouts Windows has; the loaded layouts alone when text services give
+/// no list.
+fn layouts() -> Vec<ImeLayout> {
+    let installed = installed();
+    let mut all = profiles();
+    if all.iter().all(|(p, _)| !p.enabled) {
+        all = installed.iter().map(|&h| (Profile { hkl: h, langid: (h & 0xffff) as u16, method: false, enabled: true, substituted: false }, None)).collect();
+    }
+    let rows: Vec<(Profile, Option<String>, usize)> = input_pick::listed(&all.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(), &installed)
+        .into_iter()
+        .map(|(i, hkl)| (all[i].0.clone(), all[i].1.clone(), hkl))
+        .collect();
+    let langs = user_languages();
+    let locale = |langid: u16| locale_of(langid).map(|n| String::from_utf16_lossy(&n[..n.len().saturating_sub(1)])).unwrap_or_default();
+    let rows = input_pick::ordered(rows, |(p, _, _)| locale(p.langid), &langs);
+    let names: Vec<(String, String)> = rows
+        .iter()
+        .map(|(p, _, _)| match locale_of(p.langid) {
+            Some(n) => (info_long(&n, LOCALE_SLOCALIZEDLANGUAGENAME), info_long(&n, LOCALE_SLOCALIZEDDISPLAYNAME)),
+            None => (String::new(), String::new()),
+        })
+        .collect();
+    let langids: Vec<u16> = rows.iter().map(|(p, _, _)| p.langid).collect();
+    let shown = input_pick::row_names(&names, &langids);
+    let front = target().unwrap_or_else(|| unsafe { GetForegroundWindow() });
+    let front_hkl = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(front, None)) }.0 as usize;
+    let active = input_pick::active(&rows.iter().map(|(p, _, h)| (p.langid, *h)).collect::<Vec<_>>(), front_hkl);
+    rows.into_iter()
+        .zip(shown)
+        .enumerate()
+        .map(|(i, ((p, method, hkl), name))| {
+            let iso = locale_of(p.langid).map(|n| label(&info(&n, LOCALE_SISO639LANGNAME2), &info(&n, LOCALE_SISO3166CTRYNAME)));
+            let (lang, region) = iso.map(|l| (l.lang, l.region)).unwrap_or_default();
+            let glyph = if p.method { glyph(u32::from(p.langid), method.as_deref()).map(str::to_owned) } else { None };
+            let method = if p.method { method } else { layout_name(hkl) };
+            ImeLayout { key: input_pick::key_of(hkl), name: if name.is_empty() { lang.clone() } else { name }, method, lang, region, glyph, active: active == Some(i) }
+        })
+        .collect()
+}
+
+/// The rows of the bar's input language picker, opened by a click on the language indicator in place of Windows' switcher.
+#[tauri::command]
+pub fn taskbar_ime_layouts() -> Vec<ImeLayout> {
+    super::trace::note("taskbar_ime_layouts");
+    layouts()
+}
+
+/// A choice in the picker: the app in front (`target`, never one of Crest's own) is asked for that keyboard layout, as Windows'
+/// own list asks it, by `WM_INPUTLANGCHANGEREQUEST` posted to its focused window, which its default handling turns into the
+/// switch. Posted, not sent: Crest waits on no app, and nothing comes back into Crest's threads. Only a layout Windows has loaded
+/// (`input_pick::chosen`). "no-window" without an app in front, "refused" when Windows does not take the message (an app run as
+/// administrator).
+#[tauri::command]
+pub fn taskbar_ime_select(key: String) -> Result<(), String> {
+    super::trace::note(&format!("taskbar_ime_select {key}"));
+    let hkl = input_pick::chosen(&key, &installed()).ok_or("unknown")?;
+    let w = target().ok_or("no-window")?;
+    let tid = unsafe { GetWindowThreadProcessId(w, None) };
+    let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    let focus = if tid != 0 && unsafe { GetGUIThreadInfo(tid, &mut info) }.is_ok() && !info.hwndFocus.is_invalid() { info.hwndFocus } else { w };
+    unsafe { PostMessageW(Some(focus), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(hkl as isize)) }.map_err(|_| "refused")?;
+    // The bar hears the new language from the mode thread's next look (`poll`).
+    nudge();
+    Ok(())
 }
 
 /// The input language for the bar's page as it starts; it follows `taskbar://input` after.

@@ -2524,5 +2524,8 @@
  "Alle GPUs zeigen": "顯示所有 GPU",
  "Eine Zeile pro GPU im Tool, statt per Klick zu wechseln": "在工具中每個 GPU 一列，而不是點擊切換",
  "Schalte die Leiste aus, bevor du Crest deinstallierst. Sonst kommt die Windows-Taskleiste erst bei der nächsten Anmeldung zurück, und blendet sie sich dann automatisch aus, schaltest du das in den Windows-Einstellungen unter Taskleiste aus": "解除安裝 Crest 前請先關閉此列。否則 Windows 工作列要到下次登入時才會回來；如果之後它會自動隱藏，請在 Windows 設定的「工作列」中關閉該選項",
- "Sprechende": "說話者"
+ "Sprechende": "說話者",
+ "Tastaturlayout": "鍵盤配置",
+ "Weitere Tastatureinstellungen": "更多鍵盤設定",
+ "Keine Eingabesprachen gefunden": "找不到輸入語言"
 }

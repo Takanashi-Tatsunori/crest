@@ -227,3 +227,9 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+# tao 0.37.1 with one fix from tao 0.38.0 (tauri-apps/tao#1410): a WM_PAINT dispatched again while the redraw events are flushed
+# returns instead of failing tao's assertion, which aborted Crest when a click activated the bar while a Japanese or Korean input
+# method loaded into its thread. tauri-runtime-wry 2.12 asks for tao 0.37, so 0.38 cannot be taken as is. Drop with tauri's move to 0.38.
+[patch.crates-io]
+tao = { path = "patches/tao" }

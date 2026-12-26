@@ -86,6 +86,25 @@ export const imeClickCounts = (last: number | null, now: number): boolean => las
 export const onModeIcon = (mode: { left: number; right: number; top: number; bottom: number } | null, x: number, y: number): boolean =>
   mode !== null && x >= mode.left && x < mode.right && y >= mode.top && y < mode.bottom;
 
+/**
+ * The mark a row of the input language picker draws, as Windows' list by the tray: an input method's glyph (Ⓙ drawn as a ringed
+ * J, 한, 拼, ㄅ), else the language over the method's short name or the region ("ENG" over "US").
+ */
+export function imeRowMark(row: { lang: string; region: string; method: string | null; glyph: string | null }): { ring: string } | { text: string } | { top: string; bottom: string } {
+  if (row.glyph === "Ⓙ") return { ring: "J" };
+  if (row.glyph) return { text: row.glyph };
+  return { top: row.lang, bottom: row.region };
+}
+
+/** How long the picker stays open once the pointer has left both it and the input button, ms: it cannot hear a click in another app. */
+export const IME_MENU_LEAVE_MS = 700;
+/**
+ * Whether the picker stays open with the pointer over `el`: over the picker itself ([data-ime-menu]) or the input button that
+ * opened it ([data-ime-button]); null (the pointer off the bar's window) does not.
+ */
+export const imeMenuKeeps = (el: { closest: (selector: string) => unknown } | null): boolean =>
+  el !== null && (el.closest("[data-ime-menu]") !== null || el.closest("button:has([data-ime-button])") !== null);
+
 /** What the privacy button shows, in Windows' order. */
 export const privacyParts = (p: PrivacyState): ("mic" | "camera" | "location")[] => (["mic", "camera", "location"] as const).filter((k) => p[k]);
 /** What Add Windows button offers, in SYS_IDS' order: the buttons not on the bar. */

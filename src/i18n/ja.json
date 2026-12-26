@@ -2525,5 +2525,8 @@
  "Alle GPUs zeigen": "すべての GPU を表示",
  "Eine Zeile pro GPU im Tool, statt per Klick zu wechseln": "クリックで切り替える代わりに、ツールに GPU ごとの行を表示します",
  "Schalte die Leiste aus, bevor du Crest deinstallierst. Sonst kommt die Windows-Taskleiste erst bei der nächsten Anmeldung zurück, und blendet sie sich dann automatisch aus, schaltest du das in den Windows-Einstellungen unter Taskleiste aus": "Crest をアンインストールする前にバーをオフにしてください。そうしないと Windows のタスクバーは次のサインインまで戻らず、その後自動的に隠れる場合は Windows の設定の [タスクバー] でオフにしてください",
- "Sprechende": "話者"
+ "Sprechende": "話者",
+ "Tastaturlayout": "キーボード レイアウト",
+ "Weitere Tastatureinstellungen": "その他のキーボード設定",
+ "Keine Eingabesprachen gefunden": "入力言語が見つかりません"
 }
