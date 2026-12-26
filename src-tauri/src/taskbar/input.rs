@@ -2,8 +2,9 @@
 //! "US", or the input method's glyph: Ⓙ, 한, 拼, ㄅ), shown only with two or more keyboard layouts, and the input mode icon of
 //! a Chinese, Japanese or Korean input method (あ / カ / Ａ / _ｶ / _A / A, 가 / A, 中 / 英), shown whenever one is in front.
 //! The language is read again when the front changes and on the shell hook's `HSHELL_LANGUAGE` (tasks.rs). The mode has no
-//! event outside the app that types, so while an input method is in front it is read every `MODE_EVERY` (`begin`) from the
-//! focused window's IME window (`WM_IME_CONTROL`), and sent only when it changed. That read, and a click's switch, wait for
+//! event outside the app that types, so while an input method is in front it is read from the focused window's IME window
+//! (`WM_IME_CONTROL`), and sent only when it changed: looked at every `MODE_EVERY` (`begin`), but asked only once the user's
+//! input has been quiet a moment, once per quiet spell (input_gate.rs), never while they type. That read, and a click's switch, wait for
 //! another app, so they are only done on threads of their own: never on the main thread, which runs the WebViews, nor on the
 //! bar's thread, which keeps the shell hook.
 
@@ -22,7 +23,8 @@ use windows::Win32::System::Registry::{RegGetValueW, HKEY, HKEY_CURRENT_USER, HK
 use windows::Win32::UI::Shell::SHLoadIndirectString;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Input::Ime::ImmGetDefaultIMEWnd;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL};
+use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, GetLastInputInfo, HKL, LASTINPUTINFO};
 use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, ITfInputProcessorProfileMgr, ITfInputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, TF_INPUTPROCESSORPROFILE,
     TF_IPP_FLAG_ENABLED, TF_IPP_FLAG_SUBSTITUTEDBYINPUTPROCESSOR, TF_PROFILETYPE_INPUTPROCESSOR,
@@ -33,6 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::bar;
+use super::input_gate::Gate;
 use super::input_pick::{self, Profile};
 
 /// "ITA" over "IT", and the input method's name where it is more than a keyboard layout: Microsoft Pinyin, WeChat Input, Rime
@@ -49,7 +52,7 @@ pub struct InputLang {
     mode: Option<String>,
 }
 
-/// How often the input mode is read while a Chinese, Japanese or Korean input method is in front.
+/// How often the mode thread looks while a Chinese, Japanese or Korean input method is in front (it asks only when input_gate.rs lets it).
 const MODE_EVERY: Duration = Duration::from_millis(200);
 /// How long one read of the IME window may wait for a busy app.
 const MODE_WAIT_MS: u32 = 60;
@@ -276,11 +279,13 @@ pub(super) fn begin(app: AppHandle) {
     // Builder, not spawn: a thread Windows will not start is no reason to end the app (no mode icon then, nothing else).
     let _ = std::thread::Builder::new().name("crest-ime-mode".into()).spawn(move || {
         let mut since = Instant::now();
+        let mut gate = Gate::default();
         while RUN.load(Ordering::SeqCst) == run {
             std::thread::sleep(NUDGE_EVERY);
-            if NUDGE.swap(false, Ordering::SeqCst) || since.elapsed() >= MODE_EVERY {
+            let nudged = NUDGE.swap(false, Ordering::SeqCst);
+            if nudged || since.elapsed() >= MODE_EVERY {
                 since = Instant::now();
-                poll(&app);
+                poll(&app, Some((&mut gate, nudged)));
             }
         }
     });
@@ -296,10 +301,24 @@ pub(super) fn end() {
     RUN.fetch_add(1, Ordering::SeqCst);
 }
 
-/// The input mode read again, sent to the primary bar when it is another than the last.
-fn poll(app: &AppHandle) {
+/// The last input's stamp and the milliseconds since it (`GetLastInputInfo`, keyboard and mouse); None if Windows does not say.
+fn last_input() -> Option<(u32, u32)> {
+    let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    if !unsafe { GetLastInputInfo(&mut info) }.as_bool() {
+        return None;
+    }
+    // The stamp is the low 32 bits of the tick count, so the gap is taken modulo 2^32 (idle.rs).
+    let idle = (unsafe { GetTickCount64() } as u32).wrapping_sub(info.dwTime);
+    Some((info.dwTime, idle))
+}
+
+/// The input mode read again, sent to the primary bar when it is another than the last. From the mode thread, `gate` holds its
+/// memory and whether it was nudged: the input method is asked only when input_gate.rs lets it (input quiet, something new), so
+/// no message reaches it while the user types. Without one (just after a click's switch, `taskbar_ime_toggle`) it is asked at once.
+fn poll(app: &AppHandle, gate: Option<(&mut Gate, bool)>) {
     let has_mode = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|l| l.mode.is_some());
-    let langid = front_langid();
+    let front = target();
+    let langid = front.map_or(0, langid_of);
     // Another language than the bar was last told (`changed`): the bar's thread reads it again, once per change.
     if SEEN_LANG.swap(langid, Ordering::SeqCst) != langid {
         super::language();
@@ -307,7 +326,23 @@ fn poll(app: &AppHandle) {
     if !has_mode && !cjk(langid) {
         return;
     }
-    let now = mode(langid);
+    let now = match gate {
+        // No input method that has a mode: nothing is asked, the icon goes at once.
+        _ if !cjk(langid) => None,
+        Some((gate, nudged)) => {
+            // Without the last input's time it is never known to be quiet: nothing is asked.
+            let Some((stamp, idle)) = last_input() else { return };
+            gate.saw(stamp, front.map_or(0, |w| w.0 as isize), nudged);
+            let tick = unsafe { GetTickCount64() };
+            if !gate.may_read(idle, tick) {
+                return;
+            }
+            let now = mode(langid);
+            gate.read(now.is_some(), tick);
+            now
+        }
+        None => mode(langid),
+    };
     // The lock is let go before the bar hears it, so no other reader waits on the page.
     let send = {
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -350,7 +385,7 @@ pub fn taskbar_ime_toggle(app: AppHandle) {
             give_back(&app, w);
         }
         std::thread::sleep(TOGGLE_SETTLE);
-        poll(&app);
+        poll(&app, None);
         TOGGLING.store(false, Ordering::SeqCst);
     });
     if spawned.is_err() {

@@ -18,6 +18,7 @@ pub(crate) mod explorer;
 pub(crate) mod front;
 pub(crate) mod genie;
 pub(crate) mod input;
+mod input_gate;
 mod input_pick;
 pub(crate) mod jumplist;
 pub(crate) mod keys;

@@ -49,7 +49,7 @@ pub(crate) fn rank(locale: &str, languages: &[String]) -> Option<usize> {
         let t = t.to_ascii_lowercase();
         let mut it = t.split('-');
         let lang = it.next().unwrap_or("").to_owned();
-        let region = it.filter(|p| p.len() == 2 || (p.len() == 3 && p.bytes().all(|b| b.is_ascii_digit()))).next_back().map(str::to_owned);
+        let region = it.rfind(|p| p.len() == 2 || (p.len() == 3 && p.bytes().all(|b| b.is_ascii_digit()))).map(str::to_owned);
         (lang, region)
     };
     let (lang, region) = parts(locale);
